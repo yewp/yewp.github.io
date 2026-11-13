@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.yewp.trussframe",
+        "sha256_cert_fingerprints": ["48:41:52:FA:A6:A5:49:6D:DA:4E:D7:59:18:E5:CB:82:E9:E3:DE:77:15:28:36:27:E2:02:FD:0F:3F:4D:D1:87"]
+      }
+    }]
