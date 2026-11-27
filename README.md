@@ -1,1 +1,1 @@
-﻿This site holds the Android app link check for TrussFrame (.well-known/assetlinks.json) and sends visitors on to https://yewp.github.io/trussframe/.
+﻿This site holds the Android app link checks (.well-known/assetlinks.json) for TrussFrame (https://yewp.github.io/trussframe/) and Orbbitz.io (https://yewp.github.io/magnet-mayhem/), and sends visitors on to TrussFrame.
