@@ -4,8 +4,9 @@ import re
 
 import pymupdf as fitz
 
+from . import scan
 from .callouts import _n, snap_token
-from .util import Log, forget_pages, page_words
+from .util import Log, forget_pages, has_text, page_words, undisp
 
 
 def _link_rect(doc, page, xref):
@@ -60,6 +61,19 @@ def check(out_path, info, log=None, progress=None):
             wcache[i] = page_words(doc[i])
         return wcache[i]
 
+    def _scan_reads(i, r, pid):
+        """On a scan (no text layer), whether what's under r can be read as
+        pid: a word there with a first letter or look-alike put back ("0-1"
+        for B0-1), or the bubble there read every way bubbles are read."""
+        p = doc[i]
+        if has_text(p):
+            return False
+        if any(fitz.Rect(w[:4]).intersects(r) and pid in scan.readings(w[4], {pid}) for w in _words(i)):
+            return True
+        c = (r.tl + r.br) * 0.5
+        return any(undisp(p, fitz.Rect(b["rect"])).contains(c) and scan.can_read_as(p, b, pid)
+                   for b in scan.bubbles_on(p))
+
     # every planned link is there and goes to the planned page
     for e in info["links"]:
         i, r, t = e["page"], fitz.Rect(e["r"]), e["target"]
@@ -72,7 +86,7 @@ def check(out_path, info, log=None, progress=None):
         if tgt.startswith("P|") and not e["what"].startswith(("Back to", "List row", "detail", "title of", "plan title", "Index")):
             pid = tgt[2:]
             words = " ".join(w[4] for w in _words(i) if fitz.Rect(w[:4]).intersects(r))
-            if not _has_id(words, pid):
+            if not _has_id(words, pid) and not _scan_reads(i, r, pid):
                 problems.append(f"Page {i + 1} ({src}): link to {pid} doesn't sit on the text '{pid}'")
     if small:
         notes.append(f"{small} of {n_links} tap areas are under 24 pt in one direction because neighbouring "
@@ -89,12 +103,12 @@ def check(out_path, info, log=None, progress=None):
         if h["kind"] == "circle":
             pid = what.split(" / ")[0]
             words = " ".join(w[4] for w in _words(i) if r.contains(fitz.Rect(w[:4]).tl + (fitz.Rect(w[:4]).br - fitz.Rect(w[:4]).tl) * 0.5))
-            if not _has_id(words, pid):
+            if not _has_id(words, pid) and not _scan_reads(i, r, pid):
                 problems.append(f"Page {i + 1}: bubble highlight for {pid} doesn't contain {pid}")
         elif not what.startswith(("detail", "title of", "plan title")):
             pid = what.split(" / ")[0]
             words = " ".join(w[4] for w in _words(i) if fitz.Rect(w[:4]).intersects(r))
-            if not _has_id(words, pid):
+            if not _has_id(words, pid) and not _scan_reads(i, r, pid):
                 problems.append(f"Page {i + 1}: highlight for {pid} isn't on the text '{pid}'")
     annots = sum(1 for pg in doc for a in pg.annots())
     if annots:

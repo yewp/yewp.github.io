@@ -343,6 +343,26 @@ def read_plan_number(images):
     return (best[1] if best else None), raws
 
 
+_ALL_TRIES = (("ring", 0, 7), ("ring", 1, 8), ("cut", 0, 7), ("ring", 2, 7),
+              ("ring", 0, 8), ("cut", 1, 8), ("ring", 1, 7), ("cut", 2, 7))
+
+
+def can_read_as(page, bub, pid):
+    """Whether a bubble from bubbles_on() can be read as plan `pid`, trying
+    every way there is.  For the checks: on a scan, a highlight is checked
+    against what OCR can make of the bubble under it, not only against its
+    best reading (the highlight itself can tip OCR to a look-alike)."""
+    if bub.get("id") == pid:
+        return True
+    parts = _parts(page, bub)
+    top = {s: parts[s][0][0] for s in parts}
+    for style, k, psm in _ALL_TRIES:
+        img = top.get(style)
+        if img is not None and pid in readings(_ocr(_bolder(img, k), psm), {pid}):
+            return True
+    return False
+
+
 def _family(pid):
     """The part of a plan number before its dash: "B11" for B11-62."""
     return pid.split("-")[0]
