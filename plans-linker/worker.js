@@ -10,7 +10,7 @@
  * The engine is saved on the device (Cache API) the first time, so later the
  * page works without internet; sw.js keeps the page's own files.
  *
- * Page -> worker:  {cmd: "prepare", plans, sp, book (File), scope, range}
+ * Page -> worker:  {cmd: "prepare", plans, sp, book (File), scope, range ("Only these sheets" of the full set)}
  *                  {cmd: "build", checkSheet, addIndex, bake, extra (plan numbers ticked in the review)}
  * Worker -> page:  loading, ready, bootfailed, progress, log, review, done, failed
  */

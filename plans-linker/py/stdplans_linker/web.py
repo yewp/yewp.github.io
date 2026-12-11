@@ -16,7 +16,7 @@ import traceback
 import js
 from pyodide.ffi import to_js
 
-from .pipeline import Job, parse_range
+from .pipeline import Job, parse_sheets
 from .util import Log
 
 OUT = "/out"
@@ -100,9 +100,8 @@ def prepare(plans, sp, book, scope, range_text):
         reset()
         shutil.rmtree(OUT, ignore_errors=True)
         os.makedirs(OUT, exist_ok=True)
-        rng = parse_range(range_text) if scope == "structure" else None
-        _job = Job(plans, sp, book, out_dir=OUT, structure_range=rng, log=Log(_log),
-                   progress=_progress, scope=scope)
+        sheets = parse_sheets(range_text) if scope == "all" else None      # "Only these sheets" of the full set
+        _job = Job(plans, sp, book, out_dir=OUT, log=Log(_log), progress=_progress, scope=scope, sheets=sheets)
         review = _job.prepare()
         return json.dumps(dict(ok=True, review=review, summary=_job.summary(), items=_job.not_included))
     except Exception as e:                                   # shown to the user

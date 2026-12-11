@@ -7,7 +7,7 @@ from .book import BookIndex
 from .build import Builder, contract_number
 from .check import check, check_sheet
 from .contract import ContractPlans, StandardPlansList
-from .plan import Plan
+from .plan import Plan, ranges
 from .util import Log, tesseract_cmd
 
 
@@ -39,13 +39,29 @@ def free_name(path):
         return f"{base} ({k}){ext}"
 
 
+def parse_sheets(text):
+    """'116-117, 180-184, 190' -> [116, 117, 180, 181, 182, 183, 184, 190];
+    '' -> None.  Commas, semicolons or spaces between the parts."""
+    text = re.sub(r"\s*(?:-|–|to)\s*", "-", (text or "").strip())
+    out = []
+    for part in re.split(r"[,;\s]+", text):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part)
+        if not m or (m.group(2) and int(m.group(1)) > int(m.group(2))):
+            raise ValueError(f"Type the sheets like 116-117, 180-184, 190 (not '{part}').")
+        out += range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)
+    return sorted(set(out)) or None
+
+
 class Job:
     def __init__(self, plans_path, sp_path, book_path, out_dir=None, structure_range=None,
-                 log=None, progress=None, scope="structure"):
+                 log=None, progress=None, scope="structure", sheets=None):
         self.plans_path, self.sp_path, self.book_path = plans_path, sp_path, book_path
         self.out_dir = out_dir or os.path.dirname(os.path.abspath(plans_path))
         self.scope = scope                         # "structure" or "all"
         self.structure_range = structure_range if scope == "structure" else None
+        self.sheets = sorted(set(sheets)) if sheets and scope == "all" else None   # only these, of the full set
         self.log = log or Log()
         self.progress = progress or (lambda *a: None)
         self.plan = None
@@ -66,13 +82,17 @@ class Job:
         self.cp = ContractPlans(self.plans_path, log=self.log, structure_range=self.structure_range)
         if self.scope == "structure" and not self.cp.structure_sheets:
             raise RuntimeError("The structure sheets weren't found in the Index of Plans on the title sheet. "
-                               "Type the sheet range (like 131-168) in 'Structure sheets' and try again.")
+                               "Choose Full plan set, type the structure sheets in 'Only these sheets' "
+                               "(like 131-168) and try again.")
+        if self.sheets and not any(s in self.cp.page_of_sheet for s in self.sheets):
+            raise RuntimeError(f"None of the sheets you typed ({ranges(self.sheets)}) are in the contract plans.")
         self.progress("Reading the Standard Plans List", 0, 1)
         valid = set(self.book.page_of) | set(self.cp.rsp_pages())
         self.spl = StandardPlansList(self.sp_path, valid, log=self.log)
         # plan numbers the job can confirm, for reading bubbles on scanned sheets
         scan.set_known(valid | set(self.spl.order()), set(self.spl.order()))
-        self.plan = Plan(self.cp, self.book, self.spl, log=self.log, progress=self.progress, scope=self.scope)
+        self.plan = Plan(self.cp, self.book, self.spl, log=self.log, progress=self.progress, scope=self.scope,
+                         only=self.sheets)
         self.contract = contract_number(self.plans_path, self.sp_path, self.cp.doc, self.spl.doc)
         self.review = self._review_text()
         self.progress("Listing what won't be included", 0, 1)
@@ -86,14 +106,15 @@ class Job:
     def summary(self):
         """One line on what goes in, for the top of the review."""
         c = self.plan.counts()
-        what = "sheets of the plan set" if self.scope == "all" else "title and structure sheets"
+        what = ("selected sheets of the plan set" if self.sheets else "sheets of the plan set") \
+            if self.scope == "all" else "title and structure sheets"
         return (f"Going in: {c['sheets']} {what}, the Standard Plans List ({c['list_pages']} page"
                 f"{'s' if c['list_pages'] != 1 else ''}) and {c['plans']} standard plans "
                 f"({c['g3']} called out by the {self.plan.sheet_word}, {c['g4']} by other standard plans"
                 + (f", {c['g5']} you added" if c['g5'] else "") + ").")
 
     def out_path(self):
-        what = "PlanSet" if self.scope == "all" else "StructurePlans"
+        what = ("SelectedSheets" if self.sheets else "PlanSet") if self.scope == "all" else "StructurePlans"
         name = (f"{self.contract}_" if self.contract else "") + f"{what}_and_StdPlans_Linked.pdf"
         return os.path.join(self.out_dir, name)
 

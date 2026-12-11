@@ -82,7 +82,7 @@ button{font:inherit}
 .seg label:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:-3px}
 .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
 .lbl{font-weight:600}
-.range input{font:inherit;font-size:16px;width:7.5em;padding:9px 10px;min-height:44px;border:1.5px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink)}
+.range input{font:inherit;font-size:16px;width:13em;max-width:100%;padding:9px 10px;min-height:44px;border:1.5px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink)}
 .range input:disabled{opacity:.45}
 .range small{color:var(--soft);font-size:15px}
 .check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;min-height:44px;padding-top:6px}
@@ -113,13 +113,13 @@ button{font:inherit}
   <div class="opts">
     <div class="row"><span class="lbl">Include</span>
       <span class="seg" role="radiogroup" aria-label="Include">
+        <label><input type="radio" name="scope" value="all">Full plan set</label>
         <label><input type="radio" name="scope" value="structure" checked>Structure plans</label>
-        <label><input type="radio" name="scope" value="all">Entire plan set</label>
       </span>
     </div>
-    <div class="row range"><label class="lbl" for="range">Structure sheets</label>
-      <input id="range" inputmode="text" autocomplete="off" placeholder="131-168">
-      <small>Leave blank to read them from the Index of Plans.</small></div>
+    <div class="row range" id="rangeRow" hidden><label class="lbl" for="range">Only these sheets</label>
+      <input id="range" inputmode="text" autocomplete="off" placeholder="116-117, 180-184, 190">
+      <small>Leave blank for every sheet. The title sheet always goes in.</small></div>
     <label class="check"><input type="checkbox" id="reviewopt" checked>
       <span>Show me what won't be included before building, so I can add any of it</span></label>
     <label class="check"><input type="checkbox" id="indexopt" checked>
@@ -249,7 +249,8 @@ for (const slot of document.querySelectorAll(".slot")) {
     $("formmsg").hidden = true;
   });
 }
-const setScope = () => { $("range").disabled = scope() !== "structure"; store.set("scope", scope()); };
+// "Only these sheets" is for the full plan set; the structure plans read theirs from the Index of Plans.
+const setScope = () => { $("rangeRow").hidden = scope() !== "all"; store.set("scope", scope()); };
 document.querySelectorAll("input[name=scope]").forEach((r) => { r.checked = r.value === store.get("scope", "structure"); r.addEventListener("change", setScope); });
 setScope();
 $("reviewopt").checked = store.get("review", true);
@@ -352,7 +353,8 @@ function start() {
   clearInterval(timer);
   timer = setInterval(() => { $("elapsed").textContent = clock((Date.now() - t0) / 1000) + " so far"; }, 1000);
   keepAwake(true);
-  const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book: files.book, scope: scope(), range: $("range").value.trim() };
+  const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book: files.book, scope: scope(),
+                range: scope() === "all" ? $("range").value.trim() : "" };
   if (ready) worker.postMessage(msg); else pending = msg;
   $("run").scrollIntoView({ behavior: "smooth", block: "start" });
 }

@@ -22,7 +22,7 @@ def detail_key(detail):
 
 
 class Plan:
-    def __init__(self, contract, book, splist, log=None, progress=None, scope="structure", extra=()):
+    def __init__(self, contract, book, splist, log=None, progress=None, scope="structure", extra=(), only=None):
         self.cp, self.book, self.spl = contract, book, splist
         self.log = log or Log()
         self.progress = progress or (lambda *a: None)
@@ -33,10 +33,19 @@ class Plan:
                 self.list_order.append(pid)
         self.on_list = set(self.list_order)
         # scope "structure": the title sheet and the structure sheets;
-        # scope "all": every sheet of the plan set.
+        # scope "all": every sheet of the plan set, or only the sheets typed
+        # (`only`), with the title sheet first.
         self.scope = scope
         self.sheet_word = "plan sheets" if scope == "all" else "structure sheets"
-        if scope == "all":
+        self.only = sorted(set(only)) if only and scope == "all" else None
+        self.notes = []
+        if scope == "all" and self.only:
+            keep = set(self.only) | {1}
+            self.sheets = [s for s in sorted(contract.page_of_sheet) if s in keep]
+            missing = [s for s in self.only if s not in contract.page_of_sheet]
+            if missing:
+                self.notes.append(f"Sheets you typed that aren't in the contract plans: {ranges(missing)}")
+        elif scope == "all":
             self.sheets = sorted(contract.page_of_sheet)
         else:
             self.sheets = ([1] if contract.title_page() else []) + [s for s in contract.structure_sheets if s != 1]
@@ -46,7 +55,6 @@ class Plan:
         self.ignored = []           # dict(where, id, why, line)
         self.left_out = OrderedDict()   # pid -> dict(why, by=[labels])
         self.round_of = {}
-        self.notes = []
         self._titles = {}
         self._book_titles = None
         self.extra = []             # plans the user chose to include as well
@@ -308,11 +316,16 @@ class Plan:
         L.append(f"Standard Plans book: {self.book.edition} edition")
         L.append("")
         if self.scope == "all":
-            L.append(f"1. THE ENTIRE PLAN SET ({len(self.sheets)} sheets of {cp.total})")
+            what = "SELECTED SHEETS OF THE FULL PLAN SET" if self.only else "THE FULL PLAN SET"
+            L.append(f"1. {what} ({len(self.sheets)} sheets of {cp.total})")
             for a, b, desc, _sec in cp.index_rows:
                 have = [s for s in self.sheets if a <= s <= b]
+                if self.only and not have:
+                    continue
                 rng = f"{a}" if a == b else f"{a}-{b}"
-                miss = [s for s in range(a, b + 1) if s not in cp.page_of_sheet]
+                if self.only:
+                    rng = ranges(have)
+                miss = [] if self.only else [s for s in range(a, b + 1) if s not in cp.page_of_sheet]
                 extra = f"  (not found: {ranges(miss)})" if miss else ""
                 L.append(f"   {rng:<8} {desc.title()}  [{len(have)} sheet{'s' if len(have) != 1 else ''}]{extra}")
             adds = [f"{sh} (Addendum {cp.addendum[cp.page_of_sheet[sh]]})" for sh in self.sheets
@@ -484,8 +497,8 @@ class Plan:
             m = re.match(r"PDF page (\d+):", n)
             if m and int(m.group(1)) not in used_pages:
                 continue
-            if self.scope != "all" and (n.startswith("Sheets not found in the plans")
-                                        or n.startswith("No sheet number found")):
+            if (self.scope != "all" or self.only) and (n.startswith("Sheets not found in the plans")
+                                                       or n.startswith("No sheet number found")):
                 continue
             out.append(n)
         return out

@@ -552,7 +552,8 @@ class Builder:
             t = "Title sheet" if sh == 1 else (cp.sheet_title(sh) or "")
             return f"{t}{add}"
         if plan.scope == "all":
-            L.append(("head", f"THE PLAN SET ({len(plan.sheets)} sheets)", None, None))
+            L.append(("head", f"{'SELECTED SHEETS OF THE PLAN SET' if plan.only else 'THE PLAN SET'} "
+                              f"({len(plan.sheets)} sheets)", None, None))
             done = set()
             for a, b, desc, _sec in cp.index_rows:
                 shs = [sh for sh in plan.sheets if a <= sh <= b and sh not in done]
@@ -608,8 +609,7 @@ class Builder:
         link to its page (no highlights)."""
         pages = [self.out[self.PM[("I", k)]] for k in range(len([k for k in self.PM if k[0] == "I"]))]
         contract = getattr(self, "contract_no", None)
-        what = "Plan Set" if self.plan.scope == "all" else "Structure Plans"
-        head = (f"{contract} " if contract else "") + f"{what} and Standard Plans"
+        head = (f"{contract} " if contract else "") + f"{self._what()} and Standard Plans"
         pi, y = -1, None
         x0, x1 = IX_M, IX_W - IX_M
         idw = 66                                     # the ID column
@@ -655,6 +655,12 @@ class Builder:
                 dict(r=r, t=self.PM[key], box=False, what=f"Index: {(ident + ' ' + t).strip()}"))
             y += IX_LH
 
+    def _what(self):
+        """What the PDF holds of the contract plans, for its title and the index."""
+        if self.plan.scope == "all":
+            return "Selected Sheets" if self.plan.only else "Plan Set"
+        return "Structure Plans"
+
     # -------------------------------------------------------------- run --
     def run(self, out_path, contract_no=None):
         self.contract_no = contract_no
@@ -677,8 +683,7 @@ class Builder:
             self.log("Leaving the highlights as markups (not baked into the pages)...")
         self.links()
         self.bookmarks()
-        title = f"{contract_no} Structure Plans and Standard Plans (Linked)" if contract_no else \
-            "Structure Plans and Standard Plans (Linked)"
+        title = (f"{contract_no} " if contract_no else "") + f"{self._what()} and Standard Plans (Linked)"
         self.out.set_metadata({"title": title, "author": "", "subject": f"Contract {contract_no}" if contract_no else "",
                                "creator": "StdPlansLinker", "producer": "StdPlansLinker (PyMuPDF)"})
         tmp = out_path + ".part"
