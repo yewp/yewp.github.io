@@ -5,7 +5,7 @@ import re
 import pymupdf as fitz
 
 from .callouts import _n, snap_token
-from .util import Log, page_words
+from .util import Log, forget_pages, page_words
 
 
 def _link_rect(doc, page, xref):
@@ -30,6 +30,7 @@ def check(out_path, info, log=None, progress=None):
     counts."""
     log = log or Log()
     progress = progress or (lambda *a: None)
+    forget_pages(out_path)                               # drop what an earlier check of this file read
     doc = fitz.open(out_path)
     inv = {v: k for k, v in info["PM"].items()}          # page index -> "S|131", "P|B0-1", ...
     xref2page = {doc[i].xref: i for i in range(doc.page_count)}
@@ -102,6 +103,7 @@ def check(out_path, info, log=None, progress=None):
     if "/Dests" in cat or "/Names" in cat:
         problems.append("The PDF still has named destinations")
     doc.close()
+    forget_pages(out_path)
     log(f"Checked {n_links} links and {len(items)} highlights: "
         f"{len(problems)} problem(s), {len(notes)} note(s).")
     return dict(problems=problems, notes=notes, n_links=n_links, n_highlights=len(items))

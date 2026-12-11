@@ -18,7 +18,7 @@ from collections import Counter
 import numpy as np
 import pymupdf as fitz
 
-from .util import is_id, norm_id, ocr_array
+from .util import is_id, norm_id, ocr_array, page_key
 
 ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 # Characters OCR mixes up in the plan numbers' CAD lettering.
@@ -219,6 +219,86 @@ def readings(raw, known=None):
     return out
 
 
+_STD_WORD = re.compile(r"^(?:STANDARD|STD)$")
+_PLAN_WORD = re.compile(r"^PLANS?$")
+_GLUE = {"", "AND", "&", "OR", "THRU", "THROUGH", "TO"}
+
+
+def repaired_words(lines):
+    """The words of each OCR line [(displayed rect, text)], one list per
+    line, with the plan numbers listed right after "Standard Plan(s)" read
+    again the way the bubbles are: a first letter OCR dropped ("0-1" for
+    B0-1) or a look-alike character put back, when that gives exactly one
+    plan number the job knows.  Anything else is left as OCR read it.  A
+    list can go on in the next piece of the row or on the row below."""
+    lines = list(lines)
+    if not KNOWN:
+        return [list(l["words"]) for l in lines]
+    out, still_open = [], []
+    for l in lines:
+        w, op = _repair_line(l["words"], False)
+        out.append(w)
+        still_open.append(op)
+    rects = [fitz.Rect(l["d"]) if l.get("d") is not None else None for l in lines]
+    for _ in range(3):                             # a list can run over a few pieces
+        opened = [j for j, op in enumerate(still_open) if op and rects[j] is not None]
+        changed = False
+        for i, l in enumerate(lines):
+            if rects[i] is None or not any(j != i and _follows(rects[j], rects[i]) for j in opened):
+                continue
+            w, op = _repair_line(l["words"], True)
+            if w != out[i] or op != still_open[i]:
+                out[i], still_open[i], changed = w, op, True
+        if not changed:
+            break
+    return out
+
+
+def _follows(a, b):
+    """Whether a line at b could carry on one at a: further along the same
+    row, or starting on the row just below it."""
+    h = max(a.height, 1.0)
+    over_y = min(a.y1, b.y1) - max(a.y0, b.y0)
+    if over_y >= 0.6 * min(h, max(b.height, 1.0)) and -2 <= b.x0 - a.x1 <= 3 * h:
+        return True
+    return -0.3 * h <= b.y0 - a.y1 <= h and min(a.x1, b.x1) - max(a.x0, b.x0) > 0
+
+
+def _repair_line(words, listing):
+    """One line's words with the listed plan numbers put right; and whether
+    the line ends still listing them."""
+    words = list(words)
+    prev = ""
+    for k, (r, t) in enumerate(words):
+        u = t.upper()
+        bare = u.strip(".,;:()[]")
+        if _PLAN_WORD.match(bare) and _STD_WORD.match(prev):
+            listing = True
+        elif listing:
+            core = re.sub(r"[^A-Z0-9-]", "", u).strip("-")
+            if bare in _GLUE or norm_id(core) in KNOWN:
+                pass
+            elif any(ch.isdigit() for ch in core) and len(core) <= 8 and not re.search(r"['\"]", t):
+                got = readings(core, KNOWN)
+                best = min(got.values(), default=99)
+                top = [c for c, n in got.items() if n == best]
+                if best <= 2 and len(top) == 1:
+                    c = top[0]
+                    r = fitz.Rect(r)
+                    if len(c) > len(core):             # a first letter put back: widen the box over it
+                        r = fitz.Rect(r.x0 - r.width / len(core), r.y0, r.x1, r.y1)
+                    m = re.match(r"^(\W*).*?(\W*)$", t)
+                    words[k] = (r, m.group(1) + c + m.group(2))
+                else:
+                    listing = False
+            else:
+                listing = False
+            if u.endswith((";", ".", ":")):
+                listing = False
+        prev = bare
+    return words, listing
+
+
 def read_plan_number(images):
     """The plan number in a bubble's top part, read several ways.  Returns
     (number or None, every reading tried)."""
@@ -239,18 +319,33 @@ def read_plan_number(images):
                 return best, raws
     if score:
         return max(score, key=lambda c: (score[c], c in PREFERRED, -cost[c])), raws
-    # Not a number the job knows (it will be listed as left out): take the
-    # well-formed reading most of the tries agree on.
-    loose = Counter()
+    # Not a number the job knows (it will be listed as left out): take a
+    # well-formed reading at least two tries agree on.  Prefer one from a
+    # family the job knows ("B11-62" next to B11-63, not "I-62"), then more
+    # tries, more exact readings, and the longer number (OCR drops thin
+    # characters more often than it adds them).  A number from a family the
+    # job doesn't know has to be read exactly, twice.
+    votes, exact = Counter(), Counter()
     for raw in raws:
         for c, n in readings(raw).items():
             if n <= 1:
-                loose[c] += 1
-    if loose:
-        c, n = loose.most_common(1)[0]
-        if n >= 2:
-            return c, raws
-    return None, raws
+                votes[c] += 1
+                exact[c] += n == 0
+    known_fams = {_family(k) for k in KNOWN}
+    best = None
+    for c in votes:
+        known_fam = _family(c) in known_fams
+        if votes[c] < 2 or (known_fams and not known_fam and exact[c] < 2):
+            continue
+        rank = (known_fam, votes[c], exact[c], len(c))
+        if best is None or rank > best[0]:
+            best = (rank, c)
+    return (best[1] if best else None), raws
+
+
+def _family(pid):
+    """The part of a plan number before its dash: "B11" for B11-62."""
+    return pid.split("-")[0]
 
 
 def read_detail(images):
@@ -270,7 +365,7 @@ def read_detail(images):
 def bubbles_on(page):
     """The plan bubbles on a scanned page, read: [dict(rect, div, id, id_rect,
     detail, detail_rect)], displayed coordinates.  Kept per page."""
-    key = (page.parent.name, page.number, page.rotation, len(KNOWN))
+    key = (page_key(page), len(KNOWN))
     if key in _CACHE:
         return _CACHE[key]
     out = []

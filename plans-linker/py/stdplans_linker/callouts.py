@@ -12,6 +12,10 @@ from .util import (ID_TOKEN_RE, disp, has_text, is_id, lines_of, norm_id, ocr_li
                    page_words, undisp)
 
 STD_CTX = re.compile(r"\b(?:STANDARD|STD\.?)\s+PLANS?\b", re.I)
+# A line that ends with "Standard Plan(s)", maybe with plan numbers listed after it.
+OPEN_STD = re.compile(r"\b(?:STANDARD|STD\.?)\s+PLANS?(?:[\s,&]+(?:AND|OR|(?:RSP\s*)?[A-Z]{1,2}O?-?\d[A-Z0-9-]*))*[\s,]*$",
+                      re.I)
+STARTS_WITH_ID = re.compile(r"^\(?(?:RSP\s*)?[A-Z]{1,2}O?-?\d")
 
 
 def _union(rs):
@@ -91,16 +95,47 @@ class PageCallouts:
             for r, _t in words[1:]:
                 d |= r
             return dict(text="".join(c["c"] for c in chars), chars=chars, r=undisp(self.page, d), d=d)
-        for l in ocr_lines(self.page):
-            words = [(r, t) for r, t in l["words"]
+        for words in scan.repaired_words(ocr_lines(self.page)):
+            words = [(r, t) for r, t in words
                      if not any(b.contains((fitz.Rect(r).tl + fitz.Rect(r).br) / 2) for b in inside)]
             if words:
                 out.append(line(words))
+        self._join_std_pieces(out)
         for b in self.scan_bubbles:
             out.append(line([(fitz.Rect(b["id_rect"]), b["id"])]))
             if b["detail"] and b["detail_rect"] is not None:
                 out.append(line([(fitz.Rect(b["detail_rect"]), b["detail"])]))
         return out
+
+    def _join_std_pieces(self, lines):
+        """OCR can cut one row of a note into pieces: "see Standard Plans" |
+        "B0-1".  Put a piece that starts with a plan number back after the
+        piece just to its left that ends with "Standard Plan(s)" (and any plan
+        numbers listed after it), so the number keeps its context, as on a
+        text layer."""
+        joined = True
+        while joined:
+            joined = False
+            for a in lines:
+                if not OPEN_STD.search(a["text"]):
+                    continue
+                h = a["d"].height
+                for b in lines:
+                    if b is a or not STARTS_WITH_ID.match(b["text"]):
+                        continue
+                    over = min(a["d"].y1, b["d"].y1) - max(a["d"].y0, b["d"].y0)
+                    gap = b["d"].x0 - a["d"].x1
+                    if over >= 0.6 * min(h, b["d"].height) and -2 <= gap <= 3 * h:
+                        sp = fitz.Rect(a["d"].x1, b["d"].y0, max(a["d"].x1, b["d"].x0), b["d"].y1)
+                        a["chars"] = a["chars"] + [dict(c=" ", bbox=tuple(undisp(self.page, sp)))] + b["chars"]
+                        a["text"] = a["text"] + " " + b["text"]
+                        a["d"] = fitz.Rect(a["d"]) | b["d"]
+                        a["r"] = undisp(self.page, a["d"])
+                        lines.remove(b)
+                        joined = True
+                        break
+                if joined:
+                    break
 
     def _divider(self, circ):
         dc = disp(self.page, circ)

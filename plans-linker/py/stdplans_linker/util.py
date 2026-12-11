@@ -1,5 +1,6 @@
 """Shared helpers: plan-ID patterns, OCR, caching and small geometry utilities."""
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -229,6 +230,33 @@ def has_text(page, minimum=100):
 _OCR_LINES = {}
 
 
+_DOC_TOKENS = itertools.count(1)
+
+
+def page_key(page):
+    """Which page this is, for the per-page caches: the document as opened
+    (two documents opened from the same file, like the PDF rebuilt and
+    checked again, are different, and so are two unnamed ones) and the page
+    in it.  Each opened document gets a number of its own the first time."""
+    doc = page.parent
+    tok = getattr(doc, "_spl_key", None)
+    if tok is None:
+        tok = next(_DOC_TOKENS)
+        try:
+            doc._spl_key = tok
+        except Exception:                          # a document that takes no attributes
+            tok = ("id", id(doc))
+    return (tok, doc.name, page.number, page.rotation)
+
+
+def forget_pages(path=None):
+    """Drop what the caches hold for the pages of `path` (or everything)."""
+    from . import scan
+    for cache in (_OCR_LINES, scan._CACHE):
+        for k in [k for k in cache if path is None or k[0][1] == path]:
+            del cache[k]
+
+
 def ocr_lines(page, dpi=300):
     """Text lines read by OCR, for pages with no text layer (scans, or CAD
     text turned into outlines).  Same form as lines_of(); each line also has
@@ -236,7 +264,7 @@ def ocr_lines(page, dpi=300):
     # Full-size plan sheets would make huge images at 300 dpi: keep the long
     # side to about 6000 pixels (still ~170 dpi on a 34 x 22 inch sheet).
     dpi = int(min(dpi, 6000 * 72 / max(page.rect.width, page.rect.height)))   # get_pixmap wants a whole number
-    key = (page.parent.name, page.number, page.rotation, round(dpi))
+    key = (page_key(page), round(dpi))
     if key in _OCR_LINES:
         return _OCR_LINES[key]
     import csv
@@ -315,11 +343,11 @@ def page_words(page):
     own, see scan.py)."""
     if has_text(page):
         return page.get_text("words")
-    from .scan import bubbles_on
+    from .scan import bubbles_on, repaired_words
     bubbles = bubbles_on(page)
     out = []
-    for l in ocr_lines(page):
-        for r, t in l["words"]:
+    for words in repaired_words(ocr_lines(page)):
+        for r, t in words:
             r = fitz.Rect(r)
             if any(fitz.Rect(b["rect"]).contains((r.tl + r.br) / 2) for b in bubbles):
                 continue
