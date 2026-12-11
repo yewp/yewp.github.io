@@ -448,7 +448,7 @@ function showInstall() {
   $("installrow").hidden = !installEvent || standalone;
   if (standalone) { tip.hidden = true; return; }
   if (installEvent) tip.textContent = "Install it to keep it as an app on this device. It also works without internet.";
-  else if (ios) tip.textContent = "Tap Share, then Add to Home Screen, to keep this as an app that also works without internet.";
+  else if (ios) tip.textContent = "To keep this as an app that also works without internet: tap Share (on an iPhone with iOS 26, it's in the ⋯ menu next to the address), then Add to Home Screen, leave Open as Web App on, and tap Add.";
   else if (samsungBrowser) tip.textContent = "To keep this as an app that also works without internet, open this page in Chrome, then tap ⋮ › Add to home screen › Install. Installing from Chrome works best.";
   else if (android) tip.textContent = "To keep this as an app that also works without internet: tap ⋮ › Add to home screen › Install.";
   else { tip.hidden = true; return; }
