@@ -109,12 +109,13 @@ def prepare(plans, sp, book, scope, range_text):
         return _failure(e)
 
 
-def build(check_sheet, add_index=False, extra_json="[]"):
+def build(check_sheet, add_index=False, extra_json="[]", bake=True):
     """Make the linked PDF (and the check sheet).  extra_json: the plan
-    numbers ticked in the review, as a JSON list."""
+    numbers ticked in the review, as a JSON list.  bake: bake the highlights
+    into the pages (else they stay markups)."""
     try:
         extra = [str(x) for x in json.loads(extra_json or "[]")]
-        res = _job.build(make_check_sheet=bool(check_sheet), add_index=bool(add_index), extra=extra)
+        res = _job.build(make_check_sheet=bool(check_sheet), add_index=bool(add_index), extra=extra, bake=bool(bake))
         out = dict(ok=True, out=res["out_path"], sheet=res.get("sheet_path"), lines=Job.result_lines(res),
                    problems=len(res["problems"]), pages=res["pages"], links=res["n_links"],
                    highlights=res["n_highlights"])

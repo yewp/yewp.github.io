@@ -110,9 +110,12 @@ def check(out_path, info, log=None, progress=None):
             words = " ".join(w[4] for w in _words(i) if fitz.Rect(w[:4]).intersects(r))
             if not _has_id(words, pid) and not _scan_reads(i, r, pid):
                 problems.append(f"Page {i + 1}: highlight for {pid} isn't on the text '{pid}'")
-    annots = sum(1 for pg in doc for a in pg.annots())
-    if annots:
-        problems.append(f"{annots} highlight annotations were not flattened into the pages")
+    if info.get("baked", True):
+        annots = sum(1 for pg in doc for a in pg.annots())
+        if annots:
+            problems.append(f"{annots} highlight annotations were not flattened into the pages")
+    else:
+        problems += _markup_problems(doc, info)
     cat = doc.xref_object(doc.pdf_catalog(), compressed=True)
     if "/Dests" in cat or "/Names" in cat:
         problems.append("The PDF still has named destinations")
@@ -121,6 +124,46 @@ def check(out_path, info, log=None, progress=None):
     log(f"Checked {n_links} links and {len(items)} highlights: "
         f"{len(problems)} problem(s), {len(notes)} note(s).")
     return dict(problems=problems, notes=notes, n_links=n_links, n_highlights=len(items))
+
+
+def _markup_problems(doc, info):
+    """Highlights left as markups: each page has one markup (a rectangle or
+    circle) where each highlight was placed, and nothing else, and its links
+    come after the markups so a tap follows the link."""
+    problems = []
+    want = {int(k): hs for k, hs in info["highlights"].items()}
+    for i in range(doc.page_count):
+        p = doc[i]
+        kinds, rects = [], []
+        for xr in _annot_xrefs(doc, p):
+            sub = doc.xref_get_key(xr, "Subtype")[1].lstrip("/")
+            kinds.append(sub)
+            if sub != "Link":
+                rects.append(_link_rect(doc, p, xr)[0])
+        marks = [k for k in kinds if k != "Link"]
+        hs = want.get(i, [])
+        if any(k not in ("Square", "Circle") for k in marks):
+            problems.append(f"Page {i + 1}: unexpected markups: {sorted(set(marks) - {'Square', 'Circle'})}")
+        if len(marks) != len(hs):
+            problems.append(f"Page {i + 1}: {len(marks)} highlight markups for {len(hs)} highlights")
+        for h in hs:
+            r = fitz.Rect(h["r"])
+            # (a markup's box comes out 1 pt bigger all round than the highlight it draws)
+            if not any(max(abs(q.x0 - r.x0), abs(q.y0 - r.y0), abs(q.x1 - r.x1), abs(q.y1 - r.y1)) <= 1.5 for q in rects):
+                problems.append(f"Page {i + 1}: no highlight markup where the one for {h['what']} goes")
+        if "Link" in kinds and marks and kinds.index("Link") < max(j for j, k in enumerate(kinds) if k != "Link"):
+            problems.append(f"Page {i + 1}: a highlight markup is on top of a link, so a tap could pick the "
+                            "markup instead of following the link")
+    return problems
+
+
+def _annot_xrefs(doc, page):
+    t, val = doc.xref_get_key(page.xref, "Annots")
+    if t == "xref":
+        val = doc.xref_object(int(val.split()[0]), compressed=True)
+    elif t != "array":
+        return []
+    return [int(x) for x in re.findall(r"(\d+)\s+0\s+R", val)]
 
 
 class _Grid:

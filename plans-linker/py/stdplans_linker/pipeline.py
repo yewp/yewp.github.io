@@ -97,10 +97,11 @@ class Job:
         name = (f"{self.contract}_" if self.contract else "") + f"{what}_and_StdPlans_Linked.pdf"
         return os.path.join(self.out_dir, name)
 
-    def build(self, make_check_sheet=True, add_index=False, extra=()):
+    def build(self, make_check_sheet=True, add_index=False, extra=(), bake=True):
         """Make the PDF.  extra: plan numbers to include as well (ticked in the
         review of what won't be included).  add_index: put an index of what's
-        in the PDF on the first page(s)."""
+        in the PDF on the first page(s).  bake: bake the highlights into the
+        pages (else they stay markups that can be moved or deleted)."""
         if self.plan is None:
             self.prepare()
         extra = [x for x in dict.fromkeys(extra or ()) if x]
@@ -115,11 +116,12 @@ class Job:
         if out != self.out_path():
             self.log(f"{os.path.basename(self.out_path())} is open in another program, "
                      f"so this one is saved as {os.path.basename(out)}.")
-        b = Builder(self.plan, log=self.log, progress=self.progress, index=add_index)
+        b = Builder(self.plan, log=self.log, progress=self.progress, index=add_index, bake=bake)
         info = b.run(out, self.contract)
         self.progress("Checking the links and highlights", 0, 1)
         res = check(out, info, log=self.log, progress=self.progress)
         res["warnings"] = info["warnings"]
+        res["baked"] = bake
         res["out_path"] = out
         res["pages"] = len(info["PM"])
         res["details"] = info["details"]
@@ -152,7 +154,9 @@ class Job:
             L += ["  - " + p for p in res["problems"]]
         else:
             L.append("Checks passed: every link is a plain page link to the right page, every callout "
-                     "highlight sits on its plan number, nothing is left unflattened.")
+                     "highlight sits on its plan number, " +
+                     ("nothing is left unflattened." if res.get("baked", True) else
+                      "and every highlight is a markup in its place, under the links."))
         if res["warnings"]:
             L.append("Couldn't do / had to guess:")
             L += ["  - " + w for w in res["warnings"]]

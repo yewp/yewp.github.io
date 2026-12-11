@@ -124,6 +124,8 @@ button{font:inherit}
       <span>Show me what won't be included before building, so I can add any of it</span></label>
     <label class="check"><input type="checkbox" id="indexopt" checked>
       <span>Add an index at the front (each line links to its page)</span></label>
+    <label class="check"><input type="checkbox" id="bakeopt" checked>
+      <span>Bake in the highlights (untick to keep them as markups you can move or delete)</span></label>
     <label class="check"><input type="checkbox" id="sheetopt" checked>
       <span>Also make a check sheet (a close-up of every highlight, to spot-check)</span></label>
   </div>
@@ -252,9 +254,11 @@ document.querySelectorAll("input[name=scope]").forEach((r) => { r.checked = r.va
 setScope();
 $("reviewopt").checked = store.get("review", true);
 $("indexopt").checked = store.get("index", true);
+$("bakeopt").checked = store.get("bake", true);
 $("sheetopt").checked = store.get("sheet", true);
 $("reviewopt").addEventListener("change", () => store.set("review", $("reviewopt").checked));
 $("indexopt").addEventListener("change", () => store.set("index", $("indexopt").checked));
+$("bakeopt").addEventListener("change", () => store.set("bake", $("bakeopt").checked));
 $("sheetopt").addEventListener("change", () => store.set("sheet", $("sheetopt").checked));
 
 // ---- the worker
@@ -405,7 +409,8 @@ function build(extra) {
   $("review").hidden = true; $("working").hidden = false;
   $("stage").textContent = "Building"; $("bar").style.width = "0%";
   keepAwake(true);
-  worker.postMessage({ cmd: "build", checkSheet: $("sheetopt").checked, addIndex: $("indexopt").checked, extra: extra || [] });
+  worker.postMessage({ cmd: "build", checkSheet: $("sheetopt").checked, addIndex: $("indexopt").checked,
+                       bake: $("bakeopt").checked, extra: extra || [] });
 }
 
 function finish(m) {

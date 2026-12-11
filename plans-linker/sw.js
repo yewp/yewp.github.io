@@ -8,7 +8,7 @@
  */
 "use strict";
 
-const SITE_CACHE = "spl-site-2026-12-11c";      // change this whenever the page's files change
+const SITE_CACHE = "spl-site-2026-12-11d";      // change this whenever the page's files change
 const FONT_CACHE = "spl-fonts-1";
 const PY = ["init", "util", "scan", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
 const SHELL = ["./", "index.html", "worker.js", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"]

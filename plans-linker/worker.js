@@ -11,7 +11,7 @@
  * page works without internet; sw.js keeps the page's own files.
  *
  * Page -> worker:  {cmd: "prepare", plans, sp, book (File), scope, range}
- *                  {cmd: "build", checkSheet, addIndex, extra (plan numbers ticked in the review)}
+ *                  {cmd: "build", checkSheet, addIndex, bake, extra (plan numbers ticked in the review)}
  * Worker -> page:  loading, ready, bootfailed, progress, log, review, done, failed
  */
 "use strict";
@@ -230,7 +230,7 @@ async function prepare(m) {
 }
 
 async function build(m) {
-  const r = JSON.parse(W.build(!!m.checkSheet, !!m.addIndex, JSON.stringify(m.extra || [])));
+  const r = JSON.parse(W.build(!!m.checkSheet, !!m.addIndex, JSON.stringify(m.extra || []), m.bake !== false));
   await syncfs(false);
   if (!r.ok) { post({ kind: "failed", stage: "build", ...r }); return; }
   const pdf = take(r.out), sheet = take(r.sheet);

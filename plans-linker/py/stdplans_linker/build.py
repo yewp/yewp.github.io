@@ -95,9 +95,10 @@ def fix_link_objects(doc):
 
 
 class Builder:
-    def __init__(self, plan, log=None, progress=None, index=False):
+    def __init__(self, plan, log=None, progress=None, index=False, bake=True):
         self.plan = plan
         self.index = index      # an index of what's in the PDF on the first page(s), every line linked
+        self.bake = bake        # highlights baked into the pages; else left as markups (under the links)
         self.cp, self.book, self.spl = plan.cp, plan.book, plan.spl
         self.log = log or Log()
         self.progress = progress or (lambda *a: None)
@@ -284,6 +285,8 @@ class Builder:
                                 self.adjusted.append((idx + 1, round(g0, 2), round(nm, 2)))
 
     def annotate(self):
+        why = {YEL: f"called out on the {self.plan.sheet_word}", BLU: "called out by another standard plan",
+               GRN: "added by you"}
         for idx, ss in self.H.items():
             p = self.out[idx]
             for s in ss:
@@ -293,6 +296,9 @@ class Builder:
                 a.set_border(width=0)
                 a.set_opacity(OPACITY)
                 a.set_blendmode("Multiply")
+                if not self.bake:           # kept as a markup: say what it is in the markups/comments list
+                    a.set_info(title="Standard Plans Linker", subject="Highlight",
+                               content=f"{s['what']} ({why.get(s['color'], '')})")
                 a.update()
 
     # ------------------------------------------------------ back-to box --
@@ -391,12 +397,15 @@ class Builder:
         for i, (col, txt) in enumerate(rows):
             yy = y + 18 + i * 10
             sw = fitz.Rect(x + 8, yy, x + 24, yy + 7) * dm
-            a = p.add_rect_annot(sw)
-            a.set_colors(stroke=col, fill=col)
-            a.set_border(width=0)
-            a.set_opacity(OPACITY)
-            a.set_blendmode("Multiply")
-            a.update()
+            if self.bake:
+                a = p.add_rect_annot(sw)
+                a.set_colors(stroke=col, fill=col)
+                a.set_border(width=0)
+                a.set_opacity(OPACITY)
+                a.set_blendmode("Multiply")
+                a.update()
+            else:                           # part of the page even when the highlights stay markups
+                p.draw_rect(sw, color=None, fill=col, width=0, fill_opacity=OPACITY)
             p.insert_text(fitz.Point(x + 30, yy + 6.3) * dm, txt, fontsize=7.5, fontname=FONT, rotate=p.rotation)
 
     # ------------------------------------------------------------ links --
@@ -661,8 +670,11 @@ class Builder:
         self.legend()
         if self.index:
             self.front_index()
-        self.log("Flattening highlights...")
-        self.out.bake(annots=True, widgets=True)
+        if self.bake:
+            self.log("Flattening highlights...")
+            self.out.bake(annots=True, widgets=True)
+        else:
+            self.log("Leaving the highlights as markups (not baked into the pages)...")
         self.links()
         self.bookmarks()
         title = f"{contract_no} Structure Plans and Standard Plans (Linked)" if contract_no else \
@@ -684,5 +696,5 @@ class Builder:
                                    color="Y" if s["color"] == YEL else ("B" if s["color"] == BLU else "G"),
                                    what=s["what"]) for s in ss] for idx, ss in self.H.items()},
             links=[dict(page=i, r=list(r), target=t, what=w) for i, r, t, w in self.link_log],
-            n_links=self.n_links, small=self.small, adjusted=self.adjusted,
+            n_links=self.n_links, small=self.small, adjusted=self.adjusted, baked=self.bake,
             details=self.detail_report, warnings=self.warnings, toc=self.toc)
