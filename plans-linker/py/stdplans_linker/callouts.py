@@ -6,6 +6,7 @@ import re
 import numpy as np
 import pymupdf as fitz
 
+from . import scan
 from .contract import long_x_regions
 from .util import (ID_TOKEN_RE, disp, has_text, is_id, lines_of, norm_id, ocr_lines, ocr_tsv_words,
                    page_words, undisp)
@@ -47,6 +48,11 @@ class PageCallouts:
                     bx, by = ma * q.x + mc * q.y + me, mb * q.x + md * q.y + mf
                     if abs(ay - by) < 0.6 and abs(ax - bx) > 3:
                         self.hsegs.append((min(ax, bx), max(ax, bx), (ay + by) / 2))
+        # On a scan the bubbles are found in the picture and read on their own.
+        self.scan_bubbles = [] if has_text(page) else scan.bubbles_on(page)
+        for b in self.scan_bubbles:
+            self.circles.append(undisp(page, b["rect"]))
+            self.hsegs.append(b["div"])
         self._words = None
         self._above, self._boxes = {}, None
         self.lines = self._raw_lines()
@@ -66,20 +72,34 @@ class PageCallouts:
 
     def _ocr_raw_lines(self):
         """Lines from OCR with a box per character (spread evenly over each
-        word), so the ID search works the same as on a text layer."""
+        word), so the ID search works the same as on a text layer.  What OCR
+        made of the bubbles is replaced by the bubbles read on their own."""
         out = []
-        for l in ocr_lines(self.page):
+        inside = [fitz.Rect(b["rect"]) for b in self.scan_bubbles]
+
+        def line(words):
             chars = []
-            for k, (r, t) in enumerate(l["words"]):
+            for k, (r, t) in enumerate(words):
                 if k:
-                    pr = l["words"][k - 1][0]
+                    pr = words[k - 1][0]
                     chars.append(dict(c=" ", bbox=tuple(undisp(self.page, fitz.Rect(pr.x1, r.y0, max(pr.x1, r.x0), r.y1)))))
                 n = max(1, len(t))
                 for j, ch in enumerate(t):
                     cr = fitz.Rect(r.x0 + j * r.width / n, r.y0, r.x0 + (j + 1) * r.width / n, r.y1)
                     chars.append(dict(c=ch, bbox=tuple(undisp(self.page, cr))))
-            text = "".join(c["c"] for c in chars)
-            out.append(dict(text=text, chars=chars, r=fitz.Rect(l["r"]), d=fitz.Rect(l["d"])))
+            d = fitz.Rect(words[0][0])
+            for r, _t in words[1:]:
+                d |= r
+            return dict(text="".join(c["c"] for c in chars), chars=chars, r=undisp(self.page, d), d=d)
+        for l in ocr_lines(self.page):
+            words = [(r, t) for r, t in l["words"]
+                     if not any(b.contains((fitz.Rect(r).tl + fitz.Rect(r).br) / 2) for b in inside)]
+            if words:
+                out.append(line(words))
+        for b in self.scan_bubbles:
+            out.append(line([(fitz.Rect(b["id_rect"]), b["id"])]))
+            if b["detail"] and b["detail_rect"] is not None:
+                out.append(line([(fitz.Rect(b["detail_rect"]), b["detail"])]))
         return out
 
     def _divider(self, circ):

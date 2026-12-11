@@ -11,7 +11,7 @@
  * page works without internet; sw.js keeps the page's own files.
  *
  * Page -> worker:  {cmd: "prepare", plans, sp, book (File), scope, range}
- *                  {cmd: "build", checkSheet}
+ *                  {cmd: "build", checkSheet, addIndex, extra (plan numbers ticked in the review)}
  * Worker -> page:  loading, ready, bootfailed, progress, log, review, done, failed
  */
 "use strict";
@@ -20,7 +20,7 @@ const SITE = new URL("./", self.location.href).href;
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/";          // Python 3.13 + numpy, Pillow, PyMuPDF 1.26.3
 const TESS = "https://cdn.jsdelivr.net/npm/tesseract.js-core@6.1.2/";      // Tesseract 5 for the web
 const ENG = "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@4.1.0/eng.traineddata";  // same file as the .exe's
-const PY_FILES = ["__init__", "util", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
+const PY_FILES = ["__init__", "util", "scan", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
 // Bytes fetched while starting up, for the loading bar.
 const TOTAL = 8647684 + 2424003 + 122027 + 2823762 + 1037865 + 16761689 + 2871377 + 4113088 + 135000;
 const TSV_HEAD = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n";
@@ -226,11 +226,11 @@ async function prepare(m) {
   const names = mountInputs([m.plans, m.sp, m.book]);
   const r = JSON.parse(W.prepare(names[0], names[1], names[2], m.scope, m.range || ""));
   if (!r.ok) { post({ kind: "failed", stage: "prepare", ...r }); return; }
-  post({ kind: "review", text: r.review });
+  post({ kind: "review", text: r.review, summary: r.summary, items: r.items });
 }
 
 async function build(m) {
-  const r = JSON.parse(W.build(!!m.checkSheet));
+  const r = JSON.parse(W.build(!!m.checkSheet, !!m.addIndex, JSON.stringify(m.extra || [])));
   await syncfs(false);
   if (!r.ok) { post({ kind: "failed", stage: "build", ...r }); return; }
   const pdf = take(r.out), sheet = take(r.sheet);

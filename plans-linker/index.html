@@ -121,7 +121,9 @@ button{font:inherit}
       <input id="range" inputmode="text" autocomplete="off" placeholder="131-168">
       <small>Leave blank to read them from the Index of Plans.</small></div>
     <label class="check"><input type="checkbox" id="reviewopt" checked>
-      <span>Show me what will be included before building</span></label>
+      <span>Show me what won't be included before building, so I can add any of it</span></label>
+    <label class="check"><input type="checkbox" id="indexopt" checked>
+      <span>Add an index at the front (each line links to its page)</span></label>
     <label class="check"><input type="checkbox" id="sheetopt" checked>
       <span>Also make a check sheet (a close-up of every highlight, to spot-check)</span></label>
   </div>
@@ -142,6 +144,19 @@ button{font:inherit}
 .hint{font-size:15px;color:var(--soft);margin:12px 0 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
 .review pre{max-height:min(55vh,520px);overflow:auto;background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:12px}
+.review details{margin-top:0}
+.logroup{margin:6px 0 4px}
+.logroup h3{font-size:17px;margin:0 0 2px}
+.logroup>p{color:var(--soft);font-size:15px;margin:0 0 6px}
+.logroup>summary h3{display:inline}
+.los{border:1px solid var(--rule);border-radius:4px;background:var(--bg)}
+.lo{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start;padding:9px 12px;border-top:1px solid var(--rule);cursor:pointer;min-height:44px}
+.lo:first-child{border-top:0}
+.lo input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--sign)}
+.lo b{font-weight:700;margin-right:6px}
+.lo small{display:block;color:var(--soft);font-size:14px}
+.lo.off{cursor:default;opacity:.6}
+.none{color:var(--soft)}
 .lines{margin:0;padding-left:1.2em}
 .lines li{margin:4px 0}
 .lines li.bad{color:var(--red);font-weight:600}
@@ -166,9 +181,10 @@ details pre{max-height:320px;overflow:auto;margin-top:8px}
     <div class="row" style="margin-top:14px"><button class="plain" id="stop">Stop</button></div>
   </div>
   <div class="review stack" id="review" hidden>
-    <h2>What will go in the PDF</h2>
-    <p class="meta">Look it over, then build it.</p>
-    <pre id="reviewText"></pre>
+    <h2>What won't be included</h2>
+    <p class="meta" id="reviewSummary"></p>
+    <div id="leftOut"></div>
+    <details id="goingIn"><summary>Everything that's going in</summary><pre id="reviewText"></pre></details>
     <div class="row"><button class="go" id="ok">Build it</button><button class="plain" id="cancel">Cancel</button></div>
   </div>
   <div id="result" class="stack" hidden>
@@ -235,8 +251,10 @@ const setScope = () => { $("range").disabled = scope() !== "structure"; store.se
 document.querySelectorAll("input[name=scope]").forEach((r) => { r.checked = r.value === store.get("scope", "structure"); r.addEventListener("change", setScope); });
 setScope();
 $("reviewopt").checked = store.get("review", true);
+$("indexopt").checked = store.get("index", true);
 $("sheetopt").checked = store.get("sheet", true);
 $("reviewopt").addEventListener("change", () => store.set("review", $("reviewopt").checked));
+$("indexopt").addEventListener("change", () => store.set("index", $("indexopt").checked));
 $("sheetopt").addEventListener("change", () => store.set("sheet", $("sheetopt").checked));
 
 // ---- the worker
@@ -284,12 +302,12 @@ function onMessage(m) {
     case "review":
       if ($("reviewopt").checked) {
         $("working").hidden = true; $("review").hidden = false;
-        $("reviewText").textContent = m.text;
+        showReview(m);
         keepAwake(false);
         $("ok").focus();
       } else {
         log("", m.text, "");
-        build();
+        build([]);
       }
       break;
     case "done":
@@ -335,11 +353,59 @@ function start() {
   $("run").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function build() {
+// ---- the review: what won't go in, each with a box to tick to put it in after all
+const GROUPS = [
+  ["left out", "Called out, but left out", "A sheet or a standard plan calls these out, but they're not on the Standard Plans List, or there's no page for them."],
+  ["not counted", "Plan numbers not counted as callouts", "Used as labels (no \u201cStandard Plan\u201d before them, not in a plan bubble) or inside crossed-out details."],
+  ["on the list", "On the Standard Plans List, but nothing calls them out", "Tick any the job needs anyway."],
+];
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+function showReview(m) {
+  $("reviewSummary").textContent = m.summary || "";
+  $("reviewText").textContent = m.text || "";
+  $("goingIn").open = false;
+  const box = $("leftOut");
+  box.textContent = "";
+  const items = m.items || [];
+  if (!items.length) box.append(el("p", "none", "Nothing: every plan called out is going in, and every plan on the Standard Plans List is called out."));
+  for (const [g, title, note] of GROUPS) {
+    const list = items.filter((it) => it.group === g);
+    if (!list.length) continue;
+    const long = g === "on the list" && list.length > 8;
+    const sec = el(long ? "details" : "section", "logroup");
+    const h = el("h3", "", `${title} (${list.length})`);
+    if (long) { const sum = el("summary"); sum.append(h); sec.append(sum); } else sec.append(h);
+    sec.append(el("p", "", note));
+    const wrap = el("div", "los");
+    for (const it of list) {
+      const lab = el("label", "lo" + (it.can ? "" : " off"));
+      const cb = el("input");
+      cb.type = "checkbox"; cb.value = it.id; cb.disabled = !it.can;
+      cb.addEventListener("change", countTicked);
+      const txt = el("span");
+      txt.append(el("b", "", (it.rsp ? "RSP " : "") + it.id), document.createTextNode(it.title || ""));
+      const where = it.where && it.where.length ? `${it.group === "left out" ? "Called out by" : "On"} ${it.where.join(", ")}: ` : "";
+      const why = where ? it.why : it.why.charAt(0).toUpperCase() + it.why.slice(1);
+      txt.append(el("small", "", (it.can ? "" : "Can't be added. ") + where + why));
+      lab.append(cb, txt);
+      wrap.append(lab);
+    }
+    sec.append(wrap);
+    box.append(sec);
+  }
+  countTicked();
+}
+function ticked() { return [...$("leftOut").querySelectorAll("input:checked")].map((c) => c.value); }
+function countTicked() {
+  const n = ticked().length;
+  $("ok").textContent = n ? `Build it with ${n} added` : "Build it";
+}
+
+function build(extra) {
   $("review").hidden = true; $("working").hidden = false;
   $("stage").textContent = "Building"; $("bar").style.width = "0%";
   keepAwake(true);
-  worker.postMessage({ cmd: "build", checkSheet: $("sheetopt").checked });
+  worker.postMessage({ cmd: "build", checkSheet: $("sheetopt").checked, addIndex: $("indexopt").checked, extra: extra || [] });
 }
 
 function finish(m) {
@@ -427,7 +493,7 @@ async function keepAwake(on) {
 document.addEventListener("visibilitychange", () => { if (busy && document.visibilityState === "visible") keepAwake(true); });
 
 $("build").addEventListener("click", start);
-$("ok").addEventListener("click", build);
+$("ok").addEventListener("click", () => build(ticked()));
 $("cancel").addEventListener("click", () => { busy = false; clearInterval(timer); $("run").hidden = true; $("build").disabled = false; recycle(); });
 $("stop").addEventListener("click", () => { recycle(); fail("Stopped. Nothing was saved."); });
 $("again").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });

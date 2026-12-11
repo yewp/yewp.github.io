@@ -311,14 +311,25 @@ def ocr_lines(page, dpi=300):
 
 def page_words(page):
     """get_text('words')-style tuples (x0, y0, x1, y1, text), unrotated; by
-    OCR when the page has no text layer."""
+    OCR when the page has no text layer (with the plan bubbles read on their
+    own, see scan.py)."""
     if has_text(page):
         return page.get_text("words")
+    from .scan import bubbles_on
+    bubbles = bubbles_on(page)
     out = []
     for l in ocr_lines(page):
         for r, t in l["words"]:
+            r = fitz.Rect(r)
+            if any(fitz.Rect(b["rect"]).contains((r.tl + r.br) / 2) for b in bubbles):
+                continue
             u = undisp(page, r)
             out.append((u.x0, u.y0, u.x1, u.y1, t))
+    for b in bubbles:
+        for t, r in ((b["id"], b["id_rect"]), (b["detail"], b["detail_rect"])):
+            if t and r is not None:
+                u = undisp(page, r)
+                out.append((u.x0, u.y0, u.x1, u.y1, t))
     return out
 
 

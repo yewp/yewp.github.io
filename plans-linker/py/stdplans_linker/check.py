@@ -68,14 +68,14 @@ def check(out_path, info, log=None, progress=None):
             problems.append(f"Page {i + 1}: link for '{e['what']}' missing or going to the wrong page")
         # a link to a standard plan from a callout must sit on that plan's number
         src, tgt = inv[i], inv[t]
-        if tgt.startswith("P|") and not e["what"].startswith(("Back to", "List row", "detail", "title of", "plan title")):
+        if tgt.startswith("P|") and not e["what"].startswith(("Back to", "List row", "detail", "title of", "plan title", "Index")):
             pid = tgt[2:]
             words = " ".join(w[4] for w in _words(i) if fitz.Rect(w[:4]).intersects(r))
             if not _has_id(words, pid):
                 problems.append(f"Page {i + 1} ({src}): link to {pid} doesn't sit on the text '{pid}'")
     if small:
         notes.append(f"{small} of {n_links} tap areas are under 24 pt in one direction because neighbouring "
-                     "links are closer than that (rows on the Standard Plans List, IDs listed close together)")
+                     "links are closer than that (rows on the Standard Plans List and the index, IDs listed close together)")
     # highlights: what's under each one
     items = [(int(k), h) for k, hs in info["highlights"].items() for h in hs]
     for n, (i, h) in enumerate(items):
@@ -234,7 +234,7 @@ def check_sheet(out_path, info, sheet_path, header_lines=(), extra=(), progress=
             clip = (r + (-pad, -pad / (2 if r.width > 200 else 1), pad, pad / (2 if r.width > 200 else 1))) & p.rect
         key = (inv[i].replace("S|", "Sheet ").replace("L|", "SP page ").replace("P|", "")
                .replace("C|sp", "Special provisions, first page").replace("C|book", "Standard Plans book, first page"))
-        col = "yellow" if h["color"] == "Y" else "blue"
+        col = {"Y": "yellow", "B": "blue", "G": "green"}.get(h["color"], "blue")
         grid.add(p, clip, f"p{i + 1} {key}: {h['what']} ({col})", wide=r.width >= 200)
     sheet.save(sheet_path, garbage=3, deflate=True)
     sheet.close()

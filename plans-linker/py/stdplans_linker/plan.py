@@ -7,12 +7,13 @@ Rules (from the build specification):
      (taken from the book; Revised Standard Plans from the contract plans).
   4. The standard plans those plans call out, if they're on the List,
      repeated until nothing new turns up, all together in List order.
+  5. Any plan the user ticked in the review of what was left out.
 """
 import re
 from collections import OrderedDict
 
 from .callouts import PageCallouts, detail_core, title_block_lines
-from .util import Log, has_text
+from .util import Log, file_key, has_text, load_cache, save_cache
 
 
 def detail_key(detail):
@@ -21,7 +22,7 @@ def detail_key(detail):
 
 
 class Plan:
-    def __init__(self, contract, book, splist, log=None, progress=None, scope="structure"):
+    def __init__(self, contract, book, splist, log=None, progress=None, scope="structure", extra=()):
         self.cp, self.book, self.spl = contract, book, splist
         self.log = log or Log()
         self.progress = progress or (lambda *a: None)
@@ -47,8 +48,12 @@ class Plan:
         self.round_of = {}
         self.notes = []
         self._titles = {}
-        self._select()
-        self._relations()
+        self._book_titles = None
+        self.extra = []             # plans the user chose to include as well
+        self._sheet_found = {}      # sheet -> (counted, not counted) callouts
+        self._plan_found = {}       # plan -> (counted, not counted) callouts
+        self._read_sheets()
+        self.set_extra(extra)
 
     # ----------------------------------------------------------- sources --
     def source(self, pid):
@@ -98,26 +103,26 @@ class Plan:
 
     # --------------------------------------------------------- selection --
     def _collect(self, page, where, key, exclude=None):
-        out = []
+        """(counted, not counted) callouts on a page."""
+        counted, ignored = [], []
         for c in PageCallouts(page).find(exclude=exclude):
             g = dict(where=where, key=key, id=c["id"], line=c["line"], rect=c["rect"], kind=c["kind"],
-                     xregion=c.get("xregion"), raw=c.get("raw"), line_rect=c.get("line_rect"))
+                     xregion=c.get("xregion"), raw=c.get("raw"), line_rect=c.get("line_rect"), callout=c)
             if not c["ctx"]:
-                self.ignored.append(dict(g, why="look-alike"))
+                ignored.append(dict(g, why="look-alike"))
             elif c["crossed"]:
-                self.ignored.append(dict(g, why="crossed out"))
+                ignored.append(dict(g, why="crossed out"))
             else:
-                out.append(c)
-        return out
+                counted.append(c)
+        return counted, ignored
 
     def _leave_out(self, pid, why, by):
         e = self.left_out.setdefault(pid, dict(why=why, by=[]))
         if by not in e["by"]:
             e["by"].append(by)
 
-    def _select(self):
+    def _read_sheets(self):
         n = len(self.sheets)
-        cand = []
         for k, sh in enumerate(self.sheets):
             self.progress("Reading the structure sheets", k, n)
             pg = self.cp.page_of_sheet[sh]
@@ -125,59 +130,110 @@ class Plan:
             if self.scope == "all" and sh != 1 and sh not in self.cp.structure_sheets and not has_text(page):
                 self.scanned_sheets.append(sh)          # a scan: reading it by OCR would take minutes
                 continue
-            for c in self._collect(page, f"Sheet {sh}", ("S", sh)):
+            counted, ignored = self._collect(page, f"Sheet {sh}", ("S", sh))
+            for c in counted:
                 c.update(sheet=sh, src_page=pg)
-                self.s_callouts.append(c)
-                if c["id"] not in cand:
-                    cand.append(c["id"])
+            for g in ignored:
+                g["callout"].update(sheet=sh, src_page=pg)
+            self._sheet_found[sh] = (counted, ignored)
         if self.scanned_sheets:
             self.notes.append(f"Sheet(s) {ranges(self.scanned_sheets)} are scans with no text, so their callouts "
                               "weren't read")
+
+    def _plan_callouts(self, pid):
+        if pid not in self._plan_found:
+            page = self.page(pid)
+            if not has_text(page):
+                self.notes.append(f"{pid}: the page has no text layer (scanned or outlined), "
+                                  "so its callouts were read by OCR")
+            counted, ignored = self._collect(page, pid, ("P", pid), exclude=pid)
+            for c in counted:
+                c.update(plan=pid)
+            for g in ignored:
+                g["callout"].update(plan=pid)
+            self._plan_found[pid] = (counted, ignored)
+        return self._plan_found[pid]
+
+    def _order(self, ids):
+        """List order, then plans that aren't on the List in the order given."""
+        ids = list(dict.fromkeys(ids))
+        on = set(ids)
+        return [p for p in self.list_order if p in on] + [p for p in ids if p not in self.on_list]
+
+    def set_extra(self, extra):
+        """Choose the pages again, also including the plans in `extra` (picked
+        by the user from what would have been left out)."""
+        self.extra = [p for p in dict.fromkeys(extra or ()) if self.source(p)]
+        self._select()
+        self._relations()
+
+    def _select(self):
+        extra = set(self.extra)
+        self.s_callouts, self.p_callouts, self.ignored = [], [], []
+        self.left_out = OrderedDict()
+        self.round_of = {}
+
+        def take(counted, ignored, into):
+            into.extend(counted)
+            for g in ignored:
+                if g["id"] in extra:        # ticked by the user: counts after all
+                    into.append(g["callout"])
+                else:
+                    self.ignored.append(g)
+        for sh in self.sheets:
+            if sh in self._sheet_found:
+                take(*self._sheet_found[sh], self.s_callouts)
+        cand = list(dict.fromkeys(c["id"] for c in self.s_callouts))
         included = set()
         for pid in cand:
             ok, why = self.usable(pid)
-            if ok:
+            if ok or pid in extra:
                 included.add(pid)
                 self.round_of[pid] = 1
             else:
                 for c in self.s_callouts:
                     if c["id"] == pid:
                         self._leave_out(pid, why, f"Sheet {c['sheet']}")
-        frontier = [p for p in self.list_order if p in included]
+        # Ticked plans that nothing has called out yet go in too, and what
+        # they call out is followed like everything else.
+        seeds = [p for p in self._order(extra) if p not in included]
+        included |= set(seeds)
+        frontier = self._order([p for p in included if self.round_of.get(p) == 1] + seeds)
         rnd = 1
         while frontier:
             rnd += 1
             new = []
             for k, pid in enumerate(frontier):
                 self.progress(f"Reading the standard plans (round {rnd - 1})", k, len(frontier))
-                page = self.page(pid)
-                if not has_text(page):
-                    self.notes.append(f"{pid}: the page has no text layer (scanned or outlined), "
-                                      "so its callouts were read by OCR")
-                for c in self._collect(page, pid, ("P", pid), exclude=pid):
-                    c.update(plan=pid)
-                    self.p_callouts.append(c)
+                before = len(self.p_callouts)
+                take(*self._plan_callouts(pid), self.p_callouts)
+                for c in self.p_callouts[before:]:
                     t = c["id"]
+                    if t in included and t not in self.round_of:      # a ticked plan, now called out
+                        self.round_of[t] = rnd
                     if t in included or t in new:
                         continue
                     ok, why = self.usable(t)
-                    if ok:
+                    if ok or t in extra:
                         new.append(t)
                         self.round_of[t] = rnd
                     else:
                         self._leave_out(t, why, pid)
             included |= set(new)
-            frontier = [p for p in self.list_order if p in new]
-        self.g3 = [p for p in self.list_order if self.round_of.get(p) == 1]
-        self.g4 = [p for p in self.list_order if self.round_of.get(p, 0) > 1]
-        self.plans = self.g3 + self.g4
+            frontier = self._order(new)
+        self.g3 = self._order([p for p in included if self.round_of.get(p) == 1])
+        self.g4 = self._order([p for p in included if self.round_of.get(p, 0) > 1])
+        self.g5 = self._order([p for p in included if p not in self.round_of])     # ticked, called out by nothing
+        self.plans = self.g3 + self.g4 + self.g5
+        self.rsp_notes = []
         for pid in self.plans:
             row = self.spl.row(pid)
             if row and row.get("rsp") and pid not in self.rsp:
-                self.notes.append(f"{pid}: the List marks it as a Revised Standard Plan, but no RSP sheet for it "
-                                  f"was found in the contract plans; the {self.book.edition} book page is used")
+                self.rsp_notes.append(f"{pid}: the List marks it as a Revised Standard Plan, but no RSP sheet for it "
+                                      f"was found in the contract plans; the {self.book.edition} book page is used")
+        added = f" and {len(self.g5)} you added" if self.g5 else ""
         self.log(f"Selected {len(self.g3)} plans called out by the structure sheets and "
-                 f"{len(self.g4)} called out by other standard plans.")
+                 f"{len(self.g4)} called out by other standard plans{added}.")
 
     # --------------------------------------------------------- relations --
     def _relations(self):
@@ -287,15 +343,21 @@ class Plan:
                 what = ", ".join(("Det " + d if d != "plan" and not d.upper().startswith("DET") else d) for d in dets)
                 by.append(f"Sheet {sh} ({'note' if kinds == ['text'] else what})")
             src = " [RSP from the contract plans]" if pid in self.rsp else ""
-            L.append(f"   {pid:<8} {self.title(pid)}{src}")
+            L.append(f"   {pid:<8} {self.title(pid)}{src}{self._ticked(pid)}")
             L.append(f"            called out on: {', '.join(by)}")
         L.append("")
         L.append(f"4. CALLED OUT BY THOSE STANDARD PLANS ({len(self.g4)} plans, List order)")
         for pid in self.g4:
             src = " [RSP from the contract plans]" if pid in self.rsp else ""
-            L.append(f"   {pid:<8} {self.title(pid)}{src}")
+            L.append(f"   {pid:<8} {self.title(pid)}{src}{self._ticked(pid)}")
             L.append(f"            called out by: {', '.join(self.std_citers[pid])}")
         L.append("")
+        if self.g5:
+            L.append(f"5. ADDED BY YOU ({len(self.g5)} plans, List order): ticked in the review, called out by nothing")
+            for pid in self.g5:
+                src = " [RSP from the contract plans]" if pid in self.rsp else ""
+                L.append(f"   {pid:<8} {self.title(pid)}{src}")
+            L.append("")
         lo_s = [(p, e) for p, e in self.left_out.items() if any(b.startswith("Sheet ") for b in e["by"])]
         lo_p = [(p, e) for p, e in self.left_out.items() if not any(b.startswith("Sheet ") for b in e["by"])]
         L.append("LEFT OUT")
@@ -326,7 +388,7 @@ class Plan:
                 reason = ("plan numbers used as labels: no 'Standard Plan' before them and not in a plan bubble"
                           if why == "look-alike" else "inside a crossed-out detail")
                 L.append(f"   {where}: {', '.join(ids)} - {reason}")
-        notes = self._contract_notes() + list(self.spl.notes) + list(self.notes)
+        notes = self._contract_notes() + list(self.spl.notes) + list(self.notes) + list(self.rsp_notes)
         if notes:
             L.append("")
             L.append("NOTES")
@@ -334,6 +396,75 @@ class Plan:
                 L.append("   " + n)
         return "\n".join(L)
 
+
+    def _ticked(self, pid):
+        """' (added by you)' for a plan the program would have left out."""
+        return " (added by you)" if pid in self.extra else ""
+
+    def book_title(self, pid):
+        """A plan's title from its page in the book (no OCR), kept between runs."""
+        if self._book_titles is None:
+            self._book_key = file_key(self.book.path)
+            self._book_titles = load_cache("book-titles", self._book_key) or {}
+            self._book_titles_dirty = False
+        if pid not in self._book_titles:
+            t = ""
+            if pid in self.book.page_of:
+                pg = self.book.doc[self.book.page_of[pid] - 1]
+                if has_text(pg):
+                    t = re.sub(r"\s+", " ", " ".join(l["t"] for l in plan_title_lines(pg))).strip()
+            self._book_titles[pid] = t
+            self._book_titles_dirty = True
+        return self._book_titles[pid]
+
+    def not_included(self):
+        """What won't go in the PDF, for the review where the user can tick
+        plans to include after all: [dict(id, title, group, why, where, can)].
+        group: "left out" (called out, but not on the List or not in the book),
+        "not counted" (a plan number used as a label, or crossed out),
+        "on the list" (on the Standard Plans List, but nothing calls it out).
+        can: False when there's no page for it anywhere."""
+        inc = set(self.plans)
+        items = []
+        for pid, e in self.left_out.items():
+            items.append(dict(id=pid, group="left out", why=e["why"], where=list(e["by"]),
+                              can=self.source(pid) is not None))
+        nc = OrderedDict()
+        for g in self.ignored:
+            if g["id"] in inc or g["id"] in self.left_out or not self.shown_as_not_counted(g):
+                continue
+            e = nc.setdefault(g["id"], dict(why=[], where=[]))
+            why = ("used as a label (no 'Standard Plan' before it, not in a plan bubble)"
+                   if g["why"] == "look-alike" else "inside a crossed-out detail")
+            if why not in e["why"]:
+                e["why"].append(why)
+            if g["where"] not in e["where"]:
+                e["where"].append(g["where"])
+        for pid, e in nc.items():
+            ok, why = self.usable(pid)
+            items.append(dict(id=pid, group="not counted", why="; ".join(e["why"]) + ("" if ok else f"; {why}"),
+                              where=e["where"], can=self.source(pid) is not None))
+        listed = {it["id"] for it in items}
+        for pid in self.list_order:
+            if pid not in inc and pid not in listed:
+                have = self.source(pid) is not None
+                items.append(dict(id=pid, group="on the list",
+                                  why="nothing calls it out" if have else
+                                  f"nothing calls it out, and it's not in the {self.book.edition} book or the contract plans",
+                                  where=[], can=have))
+        for it in items:
+            it["title"] = (self.title(it["id"]) if it["group"] != "on the list" else self.book_title(it["id"])) \
+                if it["can"] else ""
+            it["rsp"] = it["id"] in self.rsp
+        if self._book_titles is not None and self._book_titles_dirty:
+            save_cache("book-titles", self._book_key, self._book_titles)
+            self._book_titles_dirty = False
+        return items
+
+    def counts(self):
+        """How much goes in, for the review's first line."""
+        return dict(sheets=len(self.sheets), list_pages=len(self.spl.pages), plans=len(self.plans),
+                    g3=len(self.g3), g4=len(self.g4), g5=len(self.g5))
 
     def _contract_notes(self):
         """Contract-plan notes about the sheets that go in the PDF."""

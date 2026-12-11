@@ -103,15 +103,18 @@ def prepare(plans, sp, book, scope, range_text):
         rng = parse_range(range_text) if scope == "structure" else None
         _job = Job(plans, sp, book, out_dir=OUT, structure_range=rng, log=Log(_log),
                    progress=_progress, scope=scope)
-        return json.dumps(dict(ok=True, review=_job.prepare()))
+        review = _job.prepare()
+        return json.dumps(dict(ok=True, review=review, summary=_job.summary(), items=_job.not_included))
     except Exception as e:                                   # shown to the user
         return _failure(e)
 
 
-def build(check_sheet):
-    """Make the linked PDF (and the check sheet)."""
+def build(check_sheet, add_index=False, extra_json="[]"):
+    """Make the linked PDF (and the check sheet).  extra_json: the plan
+    numbers ticked in the review, as a JSON list."""
     try:
-        res = _job.build(make_check_sheet=bool(check_sheet))
+        extra = [str(x) for x in json.loads(extra_json or "[]")]
+        res = _job.build(make_check_sheet=bool(check_sheet), add_index=bool(add_index), extra=extra)
         out = dict(ok=True, out=res["out_path"], sheet=res.get("sheet_path"), lines=Job.result_lines(res),
                    problems=len(res["problems"]), pages=res["pages"], links=res["n_links"],
                    highlights=res["n_highlights"])

@@ -12,9 +12,11 @@ from .util import Log, lines_of, undisp
 
 YEL = (1, 0.93, 0)
 BLU = (0.35, 0.65, 1)
+GRN = (0.45, 0.85, 0.45)        # List rows of plans the user added that nothing calls out
 OPACITY = 0.45
 MIN_TAP = 24.0          # smallest tap area, pt
 FS, FONT, BOLD = 8, "helv", "hebo"
+IX_W, IX_H, IX_M, IX_TOP, IX_LH = 612, 792, 40, 50, 14.0      # index pages: letter, margins, line height
 
 
 def _union(rs):
@@ -93,8 +95,9 @@ def fix_link_objects(doc):
 
 
 class Builder:
-    def __init__(self, plan, log=None, progress=None):
+    def __init__(self, plan, log=None, progress=None, index=False):
         self.plan = plan
+        self.index = index      # an index of what's in the PDF on the first page(s), every line linked
         self.cp, self.book, self.spl = plan.cp, plan.book, plan.spl
         self.log = log or Log()
         self.progress = progress or (lambda *a: None)
@@ -112,6 +115,11 @@ class Builder:
 
     def assemble(self):
         cp, plan = self.cp, self.plan
+        if self.index:
+            self.index_lines = self._index_lines()
+            for k in range(self._index_pages(self.index_lines)):
+                self.out.new_page(width=IX_W, height=IX_H)
+                self.PM[("I", k)] = self.out.page_count - 1
         for sh in plan.sheets:
             self._add(cp.doc, cp.page_of_sheet[sh], ("S", sh))
         # The first page of the special provisions goes before its Standard
@@ -227,11 +235,13 @@ class Builder:
         for pid in plan.plans:
             row = self.spl.row(pid)
             if not row:
-                self.warnings.append(f"{pid}: its row on the Standard Plans List wasn't found")
+                if pid in plan.on_list:            # plans you added that aren't on the List have no row
+                    self.warnings.append(f"{pid}: its row on the Standard Plans List wasn't found")
                 continue
             key = ("L", row["page"])
             r = undisp(self.src_page(key), fitz.Rect(row["rect"]))
-            self.hl(key, "rect", r, YEL if pid in plan.g3 else BLU, f"List row {pid}", margin=1.5)
+            col = YEL if pid in plan.g3 else (BLU if pid in plan.g4 else GRN)
+            self.hl(key, "rect", r, col, f"List row {pid}", margin=1.5)
             self.lk(key, r, ("P", pid), f"List row {pid}")
 
     # ----------------------------------------- keep highlights apart ------
@@ -360,7 +370,10 @@ class Builder:
             return
         key = ("L", self.spl.pages[0])
         p = self.out[self.PM[key]]
-        w, h = 272, 38
+        rows = [(YEL, f"Called out on the {self.plan.sheet_word}"), (BLU, "Called out only by another standard plan")]
+        if self.plan.g5:
+            rows.append((GRN, "Added by you (nothing calls it out)"))
+        w, h = 272, 18 + 10 * len(rows)
         Wd = p.rect.width
         ink = _ink(p)
         cands = [(xx, yy) for yy in (12, 6, 20, 30, 40) for xx in range(int(Wd - w - 22), 10, -8)]
@@ -375,8 +388,7 @@ class Builder:
         p.draw_rect(lg * dm, color=(0.4, 0.4, 0.4), fill=(1, 1, 1), width=0.6)
         p.insert_text(fitz.Point(x + 6, y + 12) * dm, "Highlight legend (tap a highlighted row to open the plan):",
                       fontsize=7.5, fontname=BOLD, rotate=p.rotation)
-        for i, (col, txt) in enumerate([(YEL, f"Called out on the {self.plan.sheet_word}"),
-                                        (BLU, "Called out only by another standard plan")]):
+        for i, (col, txt) in enumerate(rows):
             yy = y + 18 + i * 10
             sw = fitz.Rect(x + 8, yy, x + 24, yy + 7) * dm
             a = p.add_rect_annot(sw)
@@ -490,7 +502,8 @@ class Builder:
             ed = f" ({self.book.edition} Edition)" if self.book.edition else ""
             toc.append([1, f"Standard Plans Book - First Page{ed}", self.pno(("C", "book"))])
         for group, label in ((plan.g3, f"Standard Plans Called Out by {plan.sheet_word.title()}"),
-                             (plan.g4, "Standard Plans Called Out by Other Standard Plans")):
+                             (plan.g4, "Standard Plans Called Out by Other Standard Plans"),
+                             (plan.g5, "Standard Plans Added by You")):
             if not group:
                 continue
             toc.append([1, label, self.pno(("P", group[0]))])
@@ -498,6 +511,8 @@ class Builder:
                 pre = "RSP " if pid in plan.rsp else ""
                 t = plan.title(pid)
                 toc.append([2, f"{pre}{pid} - {t}" if t else f"{pre}{pid}", self.pno(("P", pid))])
+        if self.index:
+            toc.insert(0, [1, "Index", self.pno(("I", 0))])
         out = self.out
         out.set_toc(toc)
         for it in out.get_toc(simple=False):
@@ -515,8 +530,125 @@ class Builder:
         out.update_object(cat, ob)
         self.toc = toc
 
+    # ------------------------------------------------------------ index --
+    def _index_lines(self):
+        """The index of what's in the PDF: [(kind, text, key, id)] where kind is
+        "head" (a heading) or "item" (a line linked to the page of `key`)."""
+        plan, cp = self.plan, self.cp
+        L = []
+
+        def sheet_text(sh):
+            pg = cp.page_of_sheet[sh]
+            add = f"  (Addendum {cp.addendum[pg]})" if pg in cp.addendum else ""
+            t = "Title sheet" if sh == 1 else (cp.sheet_title(sh) or "")
+            return f"{t}{add}"
+        if plan.scope == "all":
+            L.append(("head", f"THE PLAN SET ({len(plan.sheets)} sheets)", None, None))
+            done = set()
+            for a, b, desc, _sec in cp.index_rows:
+                shs = [sh for sh in plan.sheets if a <= sh <= b and sh not in done]
+                if not shs:
+                    continue
+                rng = f"{a}" if a == b else f"{a}-{b}"
+                L.append(("sub", f"{rng}  {desc.title()}", None, None))
+                for sh in shs:
+                    L.append(("item", sheet_text(sh), ("S", sh), f"Sheet {sh}"))
+                    done.add(sh)
+            rest = [sh for sh in plan.sheets if sh not in done]
+            if rest:
+                L.append(("sub", "Other sheets", None, None))
+                L += [("item", sheet_text(sh), ("S", sh), f"Sheet {sh}") for sh in rest]
+        else:
+            L.append(("head", f"TITLE SHEET AND STRUCTURE SHEETS ({len(plan.sheets)} sheets)", None, None))
+            L += [("item", sheet_text(sh), ("S", sh), f"Sheet {sh}") for sh in plan.sheets]
+        L.append(("head", "SPECIAL PROVISIONS", None, None))
+        if 1 not in self.spl.pages:
+            L.append(("item", "First page", ("C", "sp"), ""))
+        n = len(self.spl.pages)
+        for k, pg in enumerate(self.spl.pages):
+            L.append(("item", f"Standard Plans List ({k + 1} of {n})", ("L", pg), ""))
+        first_book = plan.plans and all(plan.source(pid) != ("book", 1) for pid in plan.plans)
+        for k, (group, label) in enumerate(((plan.g3, f"STANDARD PLANS CALLED OUT BY THE {plan.sheet_word.upper()}"),
+                                            (plan.g4, "STANDARD PLANS CALLED OUT BY OTHER STANDARD PLANS"),
+                                            (plan.g5, "STANDARD PLANS ADDED BY YOU"))):
+            if not group:
+                continue
+            L.append(("head", f"{label} ({len(group)})", None, None))
+            if first_book:
+                ed = f" ({self.book.edition} edition)" if self.book.edition else ""
+                L.append(("item", f"Standard Plans book, first page{ed}", ("C", "book"), ""))
+                first_book = False
+            for pid in group:
+                pre = "RSP " if pid in plan.rsp else ""
+                L.append(("item", plan.title(pid), ("P", pid), f"{pre}{pid}"))
+        return L
+
+    @staticmethod
+    def _index_pages(lines):
+        """How many pages the index takes (laid out as front_index does)."""
+        n, y = 1, IX_M + IX_TOP
+        for kind, *_ in lines:
+            need = 2 * IX_LH if kind == "head" else IX_LH
+            if y + need > IX_H - IX_M:
+                n, y = n + 1, IX_M + IX_TOP
+            y += need
+        return n
+
+    def front_index(self):
+        """Write the index pages: one line per sheet, page and plan, each line a
+        link to its page (no highlights)."""
+        pages = [self.out[self.PM[("I", k)]] for k in range(len([k for k in self.PM if k[0] == "I"]))]
+        contract = getattr(self, "contract_no", None)
+        what = "Plan Set" if self.plan.scope == "all" else "Structure Plans"
+        head = (f"{contract} " if contract else "") + f"{what} and Standard Plans"
+        pi, y = -1, None
+        x0, x1 = IX_M, IX_W - IX_M
+        idw = 66                                     # the ID column
+
+        def new_page():
+            nonlocal pi, y
+            pi += 1
+            p = pages[pi]
+            p.insert_text((x0, IX_M + 14), head, fontsize=14, fontname=BOLD)
+            p.insert_text((x0, IX_M + 30), "Index" + (f" ({pi + 1} of {len(pages)})" if len(pages) > 1 else "")
+                          + "   Tap a line to go to that page.", fontsize=9, fontname=FONT, color=(0.35, 0.35, 0.35))
+            p.draw_line((x0, IX_M + 38), (x1, IX_M + 38), color=(0.6, 0.6, 0.6), width=0.6)
+            y = IX_M + IX_TOP
+            return p
+        p = new_page()
+        for kind, text, key, ident in self.index_lines:
+            need = 2 * IX_LH if kind == "head" else IX_LH
+            if y + need > IX_H - IX_M:
+                p = new_page()
+            if kind == "head":
+                y += IX_LH * 0.6
+                p.insert_text((x0, y + 9), text, fontsize=9.5, fontname=BOLD, color=(0, 0.25, 0.17))
+                y += IX_LH * 1.4
+                continue
+            if kind == "sub":
+                p.insert_text((x0 + 6, y + 9), text, fontsize=8.5, fontname=BOLD, color=(0.3, 0.3, 0.3))
+                y += IX_LH
+                continue
+            pno = f"p{self.pno(key)}"
+            pw = fitz.get_text_length(pno, FONT, 9)
+            tx = x0 + 10 + (idw if ident else 0)
+            room = x1 - pw - 12 - tx
+            t = text or ""
+            while t and fitz.get_text_length(t, FONT, 9) > room:
+                t = t[:-2].rstrip() + "…" if len(t) > 2 else ""
+                t = t.replace("……", "…")
+            if ident:
+                p.insert_text((x0 + 10, y + 9), ident, fontsize=9, fontname=BOLD)
+            p.insert_text((tx, y + 9), t, fontsize=9, fontname=FONT)
+            p.insert_text((x1 - pw, y + 9), pno, fontsize=9, fontname=FONT, color=(0.1, 0.3, 0.7))
+            r = fitz.Rect(x0, y - 1, x1, y + IX_LH - 1)
+            self.LK.setdefault(self.PM[("I", pi)], []).append(
+                dict(r=r, t=self.PM[key], box=False, what=f"Index: {(ident + ' ' + t).strip()}"))
+            y += IX_LH
+
     # -------------------------------------------------------------- run --
     def run(self, out_path, contract_no=None):
+        self.contract_no = contract_no
         self.log("Assembling pages...")
         self.assemble()
         self.log("Placing highlights and links...")
@@ -527,6 +659,8 @@ class Builder:
         self.annotate()
         self.back_boxes()
         self.legend()
+        if self.index:
+            self.front_index()
         self.log("Flattening highlights...")
         self.out.bake(annots=True, widgets=True)
         self.links()
@@ -546,7 +680,8 @@ class Builder:
         """What was built, for the checks."""
         return dict(
             PM={f"{k[0]}|{k[1]}": v for k, v in self.PM.items()},
-            highlights={idx: [dict(kind=s["kind"], r=list(self._shape_rect(s, s["m"])), color="Y" if s["color"] == YEL else "B",
+            highlights={idx: [dict(kind=s["kind"], r=list(self._shape_rect(s, s["m"])),
+                                   color="Y" if s["color"] == YEL else ("B" if s["color"] == BLU else "G"),
                                    what=s["what"]) for s in ss] for idx, ss in self.H.items()},
             links=[dict(page=i, r=list(r), target=t, what=w) for i, r, t, w in self.link_log],
             n_links=self.n_links, small=self.small, adjusted=self.adjusted,

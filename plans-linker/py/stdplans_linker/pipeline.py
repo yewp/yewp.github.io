@@ -2,6 +2,7 @@
 import os
 import re
 
+from . import scan
 from .book import BookIndex
 from .build import Builder, contract_number
 from .check import check, check_sheet
@@ -69,25 +70,52 @@ class Job:
         self.progress("Reading the Standard Plans List", 0, 1)
         valid = set(self.book.page_of) | set(self.cp.rsp_pages())
         self.spl = StandardPlansList(self.sp_path, valid, log=self.log)
+        # plan numbers the job can confirm, for reading bubbles on scanned sheets
+        scan.set_known(valid | set(self.spl.order()), set(self.spl.order()))
         self.plan = Plan(self.cp, self.book, self.spl, log=self.log, progress=self.progress, scope=self.scope)
         self.contract = contract_number(self.plans_path, self.sp_path, self.cp.doc, self.spl.doc)
-        head = f"Contract {self.contract}" if self.contract else "Contract number not found"
-        self.review = head + "\n" + self.plan.review_text()
+        self.review = self._review_text()
+        self.progress("Listing what won't be included", 0, 1)
+        self.not_included = self.plan.not_included()
         return self.review
+
+    def _review_text(self):
+        head = f"Contract {self.contract}" if self.contract else "Contract number not found"
+        return head + "\n" + self.plan.review_text()
+
+    def summary(self):
+        """One line on what goes in, for the top of the review."""
+        c = self.plan.counts()
+        what = "sheets of the plan set" if self.scope == "all" else "title and structure sheets"
+        return (f"Going in: {c['sheets']} {what}, the Standard Plans List ({c['list_pages']} page"
+                f"{'s' if c['list_pages'] != 1 else ''}) and {c['plans']} standard plans "
+                f"({c['g3']} called out by the {self.plan.sheet_word}, {c['g4']} by other standard plans"
+                + (f", {c['g5']} you added" if c['g5'] else "") + ").")
 
     def out_path(self):
         what = "PlanSet" if self.scope == "all" else "StructurePlans"
         name = (f"{self.contract}_" if self.contract else "") + f"{what}_and_StdPlans_Linked.pdf"
         return os.path.join(self.out_dir, name)
 
-    def build(self, make_check_sheet=True):
+    def build(self, make_check_sheet=True, add_index=False, extra=()):
+        """Make the PDF.  extra: plan numbers to include as well (ticked in the
+        review of what won't be included).  add_index: put an index of what's
+        in the PDF on the first page(s)."""
         if self.plan is None:
             self.prepare()
+        extra = [x for x in dict.fromkeys(extra or ()) if x]
+        if extra != self.plan.extra:
+            self.progress("Adding the plans you ticked", 0, 1)
+            self.plan.set_extra(extra)
+            added = [p for p in extra if p in self.plan.plans]
+            if added:
+                self.log(f"Added at your request: {', '.join(added)}")
+            self.review = self._review_text()
         out = free_name(self.out_path())
         if out != self.out_path():
             self.log(f"{os.path.basename(self.out_path())} is open in another program, "
                      f"so this one is saved as {os.path.basename(out)}.")
-        b = Builder(self.plan, log=self.log, progress=self.progress)
+        b = Builder(self.plan, log=self.log, progress=self.progress, index=add_index)
         info = b.run(out, self.contract)
         self.progress("Checking the links and highlights", 0, 1)
         res = check(out, info, log=self.log, progress=self.progress)
@@ -103,7 +131,8 @@ class Job:
             header += self.result_lines(res)
             header += ["", "After this summary come close-ups of every callout that was left out or not "
                        "counted (outlined in red), then of every highlight, in page order. Yellow: called out "
-                       "on a structure sheet (or the detail it named); blue: called out by another standard plan.",
+                       "on a structure sheet (or the detail it named); blue: called out by another standard plan"
+                       + ("; green: added by you." if self.plan.g5 else "."),
                        "", "WHAT WAS INCLUDED AND WHY", ""] + self.review.split("\n")
             extra = []
             for it in self.plan.exceptions():
