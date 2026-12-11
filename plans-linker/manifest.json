@@ -1,7 +1,7 @@
 {
   "name": "Standard Plans Linker",
   "short_name": "Plans Linker",
-  "description": "Builds one linked PDF from the contract plans, special provisions and Standard Plans book.",
+  "description": "Builds one linked PDF from the contract plans and Standard Plans (and the Special Provisions, if you have them).",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

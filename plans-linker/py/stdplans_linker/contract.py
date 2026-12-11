@@ -399,6 +399,7 @@ class ContractPlans:
 
 class StandardPlansList:
     """The Standard Plans List pages in the special provisions (often scanned)."""
+    missing = False
 
     HEAD = re.compile(r"(?<!CANCELED )(?<!CANCELLED )STANDARD\s+PLANS\s+LIST", re.I)
     CANCEL = re.compile(r"CANCEL+ED\s+STANDARD\s+PLANS\s+LIST", re.I)
@@ -539,3 +540,23 @@ class StandardPlansList:
 
     def row(self, pid):
         return next((r for r in self.rows if r["id"] == pid), None)
+
+
+class NoStandardPlansList:
+    """Stands in for the Standard Plans List when no special provisions were
+    chosen: no pages and no rows, so every plan that's called out and has a
+    page goes in."""
+    missing = True
+
+    def __init__(self):
+        self.path = self.doc = None
+        self.pages, self.rows, self.unmatched = [], [], []
+        self.notes = ["No Special Provisions were chosen, so there's no Standard Plans List: the plans the sheets "
+                      "call out go in, and the plans those call out. Plans further down the chain are listed as "
+                      "left out, so you can tick any you want."]
+
+    def order(self):
+        return []
+
+    def row(self, pid):
+        return None

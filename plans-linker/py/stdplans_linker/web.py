@@ -101,7 +101,8 @@ def prepare(plans, sp, book, scope, range_text):
         shutil.rmtree(OUT, ignore_errors=True)
         os.makedirs(OUT, exist_ok=True)
         sheets = parse_sheets(range_text) if scope == "all" else None      # "Only these sheets" of the full set
-        _job = Job(plans, sp, book, out_dir=OUT, log=Log(_log), progress=_progress, scope=scope, sheets=sheets)
+        _job = Job(plans, sp or None, book, out_dir=OUT, log=Log(_log), progress=_progress, scope=scope,
+                   sheets=sheets)                                    # (no Special Provisions: sp is "")
         review = _job.prepare()
         return json.dumps(dict(ok=True, review=review, summary=_job.summary(), items=_job.not_included))
     except Exception as e:                                   # shown to the user

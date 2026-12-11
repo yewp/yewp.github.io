@@ -223,8 +223,9 @@ function take(path) {
 }
 
 async function prepare(m) {
-  const names = mountInputs([m.plans, m.sp, m.book]);
-  const r = JSON.parse(W.prepare(names[0], names[1], names[2], m.scope, m.range || ""));
+  const names = mountInputs([m.plans, m.sp, m.book].filter(Boolean));     // the Special Provisions are optional
+  const sp = m.sp ? names[1] : "";
+  const r = JSON.parse(W.prepare(names[0], sp, names[names.length - 1], m.scope, m.range || ""));
   if (!r.ok) { post({ kind: "failed", stage: "prepare", ...r }); return; }
   post({ kind: "review", text: r.review, summary: r.summary, items: r.items });
 }

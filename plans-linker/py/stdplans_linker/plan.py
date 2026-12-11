@@ -32,6 +32,7 @@ class Plan:
             if pid not in self.list_order:
                 self.list_order.append(pid)
         self.on_list = set(self.list_order)
+        self.no_list = getattr(splist, "missing", False)     # no special provisions: nothing to check against
         # scope "structure": the title sheet and the structure sheets;
         # scope "all": every sheet of the plan set, or only the sheets typed
         # (`only`), with the title sheet first.
@@ -102,6 +103,8 @@ class Plan:
 
     def usable(self, pid):
         have = self.source(pid) is not None
+        if self.no_list:
+            return (True, "") if have else (False, f"not in the {self.book.edition} book or the contract plans")
         if pid not in self.on_list:
             return False, ("not on the Standard Plans List" if have else
                            f"not on the Standard Plans List and not in the {self.book.edition} book")
@@ -163,10 +166,19 @@ class Plan:
         return self._plan_found[pid]
 
     def _order(self, ids):
-        """List order, then plans that aren't on the List in the order given."""
+        """List order, then plans that aren't on the List (all of them, with no
+        special provisions) in the order of the Standard Plans book."""
         ids = list(dict.fromkeys(ids))
         on = set(ids)
-        return [p for p in self.list_order if p in on] + [p for p in ids if p not in self.on_list]
+        return ([p for p in self.list_order if p in on] +
+                sorted((p for p in ids if p not in self.on_list), key=self._book_order))
+
+    def _book_order(self, pid):
+        """Where a plan comes in the book; plans that aren't in it after the
+        rest, by number (A3A, A10A, B0-1, B11-58, ...)."""
+        natural = [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", pid)]
+        pg = self.book.page_of.get(pid)
+        return (0, pg, natural) if pg is not None else (1, 0, natural)
 
     def set_extra(self, extra):
         """Choose the pages again, also including the plans in `extra` (picked
@@ -222,6 +234,10 @@ class Plan:
                     if t in included or t in new:
                         continue
                     ok, why = self.usable(t)
+                    if ok and self.no_list and rnd > 2:
+                        # No List to bound the chain: the plans the sheets call out and the
+                        # plans those call out go in; further ones can be ticked.
+                        ok, why = False, "further down the chain, with no Standard Plans List to check"
                     if ok or t in extra:
                         new.append(t)
                         self.round_of[t] = rnd
@@ -342,11 +358,15 @@ class Plan:
                 t = "Title sheet" if sh == 1 else (cp.sheet_title(sh) or "")
                 L.append(f"   Sheet {sh:<4} {t}{add}")
         L.append("")
-        first = "the first page, then " if 1 not in self.spl.pages else ""
-        L.append(f"2. SPECIAL PROVISIONS: {first}the Standard Plans List, page(s) "
-                 f"{', '.join(map(str, self.spl.pages))} ({len(self.list_order)} plans listed)")
+        if self.no_list:
+            L.append("2. SPECIAL PROVISIONS: none chosen, so there's no Standard Plans List")
+        else:
+            first = "the first page, then " if 1 not in self.spl.pages else ""
+            L.append(f"2. SPECIAL PROVISIONS: {first}the Standard Plans List, page(s) "
+                     f"{', '.join(map(str, self.spl.pages))} ({len(self.list_order)} plans listed)")
         L.append("")
-        L.append(f"3. CALLED OUT BY THE {self.sheet_word.upper()} ({len(self.g3)} plans, List order), "
+        order = "" if self.no_list else ", List order"
+        L.append(f"3. CALLED OUT BY THE {self.sheet_word.upper()} ({len(self.g3)} plans{order}), "
                  f"after the first page of the {self.book.edition or ''} Standard Plans book".replace("  ", " "))
         for pid in self.g3:
             by = []

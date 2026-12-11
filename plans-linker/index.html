@@ -54,7 +54,7 @@ button{font:inherit}
       </svg>
       <div>
         <h1>Standard Plans Linker</h1>
-        <p>Pick the three PDFs and get one linked PDF for Acrobat. It runs right here in the browser: your files aren't uploaded anywhere.</p>
+        <p>Your files stay on this device.</p>
       </div>
     </div>
   </div>
@@ -102,12 +102,12 @@ button{font:inherit}
     <label class="slot" data-k="plans"><span class="num">1</span>
       <span><span class="what">Contract plans</span><span class="name">No file chosen</span></span>
       <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Contract plans PDF"></label>
-    <label class="slot" data-k="sp"><span class="num">2</span>
-      <span><span class="what">Special provisions</span><span class="name">No file chosen</span></span>
-      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special provisions PDF"></label>
-    <label class="slot" data-k="book"><span class="num">3</span>
-      <span><span class="what">Standard Plans book</span><span class="name">No file chosen</span></span>
-      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Standard Plans book PDF"></label>
+    <label class="slot" data-k="book"><span class="num">2</span>
+      <span><span class="what">Standard Plans</span><span class="name">No file chosen</span></span>
+      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Standard Plans PDF"></label>
+    <label class="slot" data-k="sp"><span class="num">3</span>
+      <span><span class="what">Special Provisions (Optional)</span><span class="name">No file chosen</span></span>
+      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special Provisions PDF (optional)"></label>
   </div>
 
   <div class="opts">
@@ -118,16 +118,16 @@ button{font:inherit}
       </span>
     </div>
     <div class="row range" id="rangeRow" hidden><label class="lbl" for="range">Only these sheets</label>
-      <input id="range" inputmode="text" autocomplete="off" placeholder="116-117, 180-184, 190">
-      <small>Leave blank for every sheet. The title sheet always goes in.</small></div>
+      <input id="range" inputmode="text" autocomplete="off" placeholder="e.g. 10-15, 20">
+      <small>Leave blank for every sheet.</small></div>
     <label class="check"><input type="checkbox" id="reviewopt" checked>
-      <span>Show me what won't be included before building, so I can add any of it</span></label>
+      <span>Show what won't be included before building</span></label>
     <label class="check"><input type="checkbox" id="indexopt" checked>
-      <span>Add an index at the front (each line links to its page)</span></label>
+      <span>Add comprehensive index</span></label>
     <label class="check"><input type="checkbox" id="bakeopt" checked>
-      <span>Bake in the highlights (untick to keep them as markups you can move or delete)</span></label>
+      <span>Bake in the highlights</span></label>
     <label class="check"><input type="checkbox" id="sheetopt" checked>
-      <span>Also make a check sheet (a close-up of every highlight, to spot-check)</span></label>
+      <span>Make close-up check sheet of every highlight</span></label>
   </div>
 
   <div class="row buildrow"><button class="go" id="build">Build the linked PDF</button></div>
@@ -334,10 +334,10 @@ function log(...lines) {
 
 // ---- a run
 function start() {
-  const missing = Object.keys(files).filter((k) => !files[k]);
+  const missing = Object.keys(files).filter((k) => k !== "sp" && !files[k]);     // the Special Provisions are optional
   document.querySelectorAll(".slot").forEach((s) => s.classList.toggle("missing", missing.includes(s.dataset.k)));
   if (missing.length) {
-    $("formmsg").textContent = "Choose all three PDFs first.";
+    $("formmsg").textContent = "Choose the Contract plans and Standard Plans first.";
     $("formmsg").hidden = false;
     return;
   }
@@ -361,7 +361,7 @@ function start() {
 
 // ---- the review: what won't go in, each with a box to tick to put it in after all
 const GROUPS = [
-  ["left out", "Called out, but left out", "A sheet or a standard plan calls these out, but they're not on the Standard Plans List, or there's no page for them."],
+  ["left out", "Called out, but left out", "A sheet or a standard plan calls these out, but they were left out. The reason is under each."],
   ["not counted", "Plan numbers not counted as callouts", "Used as labels (no \u201cStandard Plan\u201d before them, not in a plan bubble) or inside crossed-out details."],
   ["on the list", "On the Standard Plans List, but nothing calls them out", "Tick any the job needs anyway."],
 ];

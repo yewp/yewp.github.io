@@ -6,7 +6,7 @@ from . import scan
 from .book import BookIndex
 from .build import Builder, contract_number
 from .check import check, check_sheet
-from .contract import ContractPlans, StandardPlansList
+from .contract import ContractPlans, NoStandardPlansList, StandardPlansList
 from .plan import Plan, ranges
 from .util import Log, tesseract_cmd
 
@@ -49,7 +49,7 @@ def parse_sheets(text):
             continue
         m = re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part)
         if not m or (m.group(2) and int(m.group(1)) > int(m.group(2))):
-            raise ValueError(f"Type the sheets like 116-117, 180-184, 190 (not '{part}').")
+            raise ValueError(f"Type the sheets like this: 10-15, 20 (not '{part}').")
         out += range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)
     return sorted(set(out)) or None
 
@@ -68,10 +68,11 @@ class Job:
 
     def prepare(self):
         """Read the three files and choose the pages. Returns the review text."""
-        for p, what in ((self.plans_path, "contract plans"), (self.sp_path, "special provisions"),
-                        (self.book_path, "Standard Plans book")):
+        for p, what in ((self.plans_path, "contract plans"), (self.book_path, "Standard Plans")):
             if not p or not os.path.isfile(p):
                 raise FileNotFoundError(f"Choose the {what} PDF.")
+        if self.sp_path and not os.path.isfile(self.sp_path):         # the Special Provisions are optional
+            raise FileNotFoundError("The Special Provisions PDF wasn't found. Choose it again, or leave it blank.")
         tesseract_cmd()                                  # fails early with install help
         self.progress("Reading the Standard Plans book", 0, 1)
         self.book = BookIndex(self.book_path, log=self.log)
@@ -88,7 +89,7 @@ class Job:
             raise RuntimeError(f"None of the sheets you typed ({ranges(self.sheets)}) are in the contract plans.")
         self.progress("Reading the Standard Plans List", 0, 1)
         valid = set(self.book.page_of) | set(self.cp.rsp_pages())
-        self.spl = StandardPlansList(self.sp_path, valid, log=self.log)
+        self.spl = StandardPlansList(self.sp_path, valid, log=self.log) if self.sp_path else NoStandardPlansList()
         # plan numbers the job can confirm, for reading bubbles on scanned sheets
         scan.set_known(valid | set(self.spl.order()), set(self.spl.order()))
         self.plan = Plan(self.cp, self.book, self.spl, log=self.log, progress=self.progress, scope=self.scope,
@@ -108,8 +109,9 @@ class Job:
         c = self.plan.counts()
         what = ("selected sheets of the plan set" if self.sheets else "sheets of the plan set") \
             if self.scope == "all" else "title and structure sheets"
-        return (f"Going in: {c['sheets']} {what}, the Standard Plans List ({c['list_pages']} page"
-                f"{'s' if c['list_pages'] != 1 else ''}) and {c['plans']} standard plans "
+        lst = (f", the Standard Plans List ({c['list_pages']} page{'s' if c['list_pages'] != 1 else ''})"
+               if c["list_pages"] else "")
+        return (f"Going in: {c['sheets']} {what}{lst} and {c['plans']} standard plans "
                 f"({c['g3']} called out by the {self.plan.sheet_word}, {c['g4']} by other standard plans"
                 + (f", {c['g5']} you added" if c['g5'] else "") + ").")
 

@@ -35,7 +35,7 @@ def contract_number(*names_and_docs):
             if m:
                 return f"{m.group(1)}-{m.group(2)}"
     for x in names_and_docs:
-        if not isinstance(x, str):
+        if x is not None and not isinstance(x, str):
             for i in range(min(3, x.page_count)):
                 m = re.search(r"(?<![0-9A-Z])(\d{2}-[0-9][A-Z0-9][0-9A-Z]{4})(?![0-9A-Z])", x[i].get_text().upper())
                 if m:
@@ -125,7 +125,7 @@ class Builder:
             self._add(cp.doc, cp.page_of_sheet[sh], ("S", sh))
         # The first page of the special provisions goes before its Standard
         # Plans List, and the first page of the book before the standard plans.
-        if 1 not in self.spl.pages:
+        if self.spl.doc is not None and 1 not in self.spl.pages:      # (no special provisions: none of it)
             self._add(self.spl.doc, 1, ("C", "sp"))
         for pg in self.spl.pages:
             self._add(self.spl.doc, pg, ("L", pg))
@@ -372,9 +372,14 @@ class Builder:
                     self.LK.setdefault(idx, []).append(dict(r=r, t=t, box=True, what=f"Back to: {it}"))
 
     def legend(self):
-        if not self.spl.pages:
+        # On the first page of the Standard Plans List; with no special
+        # provisions, on the first page of the book.
+        if self.spl.pages:
+            key, where = ("L", self.spl.pages[0]), "the first Standard Plans List page"
+        elif ("C", "book") in self.PM:
+            key, where = ("C", "book"), "the first page of the Standard Plans book"
+        else:
             return
-        key = ("L", self.spl.pages[0])
         p = self.out[self.PM[key]]
         rows = [(YEL, f"Called out on the {self.plan.sheet_word}"), (BLU, "Called out only by another standard plan")]
         if self.plan.g5:
@@ -386,13 +391,13 @@ class Builder:
         spot = blank_spot(ink, w, h, cands)
         if spot is None:
             spot = (Wd - w - 22, 12)
-            self.warnings.append("No clear space on the first Standard Plans List page for the legend; "
-                                 "it was placed at the top right")
+            self.warnings.append(f"No clear space on {where} for the legend; it was placed at the top right")
         x, y = spot
         dm = p.derotation_matrix
         lg = fitz.Rect(x, y, x + w, y + h)
         p.draw_rect(lg * dm, color=(0.4, 0.4, 0.4), fill=(1, 1, 1), width=0.6)
-        p.insert_text(fitz.Point(x + 6, y + 12) * dm, "Highlight legend (tap a highlighted row to open the plan):",
+        head = "Highlight legend (tap a highlighted row to open the plan):" if key[0] == "L" else "Highlight legend:"
+        p.insert_text(fitz.Point(x + 6, y + 12) * dm, head,
                       fontsize=7.5, fontname=BOLD, rotate=p.rotation)
         for i, (col, txt) in enumerate(rows):
             yy = y + 18 + i * 10
@@ -503,7 +508,7 @@ class Builder:
         if ("C", "sp") in self.PM:
             toc.append([1, "Special Provisions", self.pno(("C", "sp"))])
             toc.append([2, "Special Provisions - First Page", self.pno(("C", "sp"))])
-        else:
+        elif self.spl.pages:
             toc.append([1, "Special Provisions", self.pno(("L", self.spl.pages[0]))])
         for k, pg in enumerate(self.spl.pages):
             toc.append([2, f"Standard Plans List ({k + 1} of {n})", self.pno(("L", pg))])
@@ -571,12 +576,13 @@ class Builder:
         else:
             L.append(("head", f"TITLE SHEET AND STRUCTURE SHEETS ({len(plan.sheets)} sheets)", None, None))
             L += [("item", sheet_text(sh), ("S", sh), f"Sheet {sh}") for sh in plan.sheets]
-        L.append(("head", "SPECIAL PROVISIONS", None, None))
-        if 1 not in self.spl.pages:
-            L.append(("item", "First page", ("C", "sp"), ""))
-        n = len(self.spl.pages)
-        for k, pg in enumerate(self.spl.pages):
-            L.append(("item", f"Standard Plans List ({k + 1} of {n})", ("L", pg), ""))
+        if self.spl.doc is not None:
+            L.append(("head", "SPECIAL PROVISIONS", None, None))
+            if 1 not in self.spl.pages:
+                L.append(("item", "First page", ("C", "sp"), ""))
+            n = len(self.spl.pages)
+            for k, pg in enumerate(self.spl.pages):
+                L.append(("item", f"Standard Plans List ({k + 1} of {n})", ("L", pg), ""))
         first_book = plan.plans and all(plan.source(pid) != ("book", 1) for pid in plan.plans)
         for k, (group, label) in enumerate(((plan.g3, f"STANDARD PLANS CALLED OUT BY THE {plan.sheet_word.upper()}"),
                                             (plan.g4, "STANDARD PLANS CALLED OUT BY OTHER STANDARD PLANS"),
