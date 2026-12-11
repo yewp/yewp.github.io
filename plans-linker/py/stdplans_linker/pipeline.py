@@ -1,0 +1,132 @@
+"""The whole job, start to finish, for the window and the command line."""
+import os
+import re
+
+from .book import BookIndex
+from .build import Builder, contract_number
+from .check import check, check_sheet
+from .contract import ContractPlans, StandardPlansList
+from .plan import Plan
+from .util import Log, tesseract_cmd
+
+
+def parse_range(text):
+    """'131-168' -> (131, 168); '' -> None."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = re.fullmatch(r"(\d+)\s*(?:-|to|–)\s*(\d+)", text)
+    if not m or int(m.group(1)) > int(m.group(2)):
+        raise ValueError(f"Structure sheets must look like 131-168, not '{text}'.")
+    return int(m.group(1)), int(m.group(2))
+
+
+def free_name(path):
+    """path, or 'name (2).pdf' etc. if path is taken and can't be replaced
+    (e.g. open in Acrobat on Windows)."""
+    if not os.path.exists(path):
+        return path
+    try:
+        with open(path, "a+b"):
+            pass
+        return path
+    except OSError:
+        base, ext = os.path.splitext(path)
+        k = 2
+        while os.path.exists(f"{base} ({k}){ext}"):
+            k += 1
+        return f"{base} ({k}){ext}"
+
+
+class Job:
+    def __init__(self, plans_path, sp_path, book_path, out_dir=None, structure_range=None,
+                 log=None, progress=None, scope="structure"):
+        self.plans_path, self.sp_path, self.book_path = plans_path, sp_path, book_path
+        self.out_dir = out_dir or os.path.dirname(os.path.abspath(plans_path))
+        self.scope = scope                         # "structure" or "all"
+        self.structure_range = structure_range if scope == "structure" else None
+        self.log = log or Log()
+        self.progress = progress or (lambda *a: None)
+        self.plan = None
+
+    def prepare(self):
+        """Read the three files and choose the pages. Returns the review text."""
+        for p, what in ((self.plans_path, "contract plans"), (self.sp_path, "special provisions"),
+                        (self.book_path, "Standard Plans book")):
+            if not p or not os.path.isfile(p):
+                raise FileNotFoundError(f"Choose the {what} PDF.")
+        tesseract_cmd()                                  # fails early with install help
+        self.progress("Reading the Standard Plans book", 0, 1)
+        self.book = BookIndex(self.book_path, log=self.log)
+        if len(self.book.page_of) < 50:
+            raise RuntimeError("That doesn't look like a Standard Plans book: hardly any plan numbers were "
+                               "found in its page corners.")
+        self.progress("Reading the contract plans", 0, 1)
+        self.cp = ContractPlans(self.plans_path, log=self.log, structure_range=self.structure_range)
+        if self.scope == "structure" and not self.cp.structure_sheets:
+            raise RuntimeError("The structure sheets weren't found in the Index of Plans on the title sheet. "
+                               "Type the sheet range (like 131-168) in 'Structure sheets' and try again.")
+        self.progress("Reading the Standard Plans List", 0, 1)
+        valid = set(self.book.page_of) | set(self.cp.rsp_pages())
+        self.spl = StandardPlansList(self.sp_path, valid, log=self.log)
+        self.plan = Plan(self.cp, self.book, self.spl, log=self.log, progress=self.progress, scope=self.scope)
+        self.contract = contract_number(self.plans_path, self.sp_path, self.cp.doc, self.spl.doc)
+        head = f"Contract {self.contract}" if self.contract else "Contract number not found"
+        self.review = head + "\n" + self.plan.review_text()
+        return self.review
+
+    def out_path(self):
+        what = "PlanSet" if self.scope == "all" else "StructurePlans"
+        name = (f"{self.contract}_" if self.contract else "") + f"{what}_and_StdPlans_Linked.pdf"
+        return os.path.join(self.out_dir, name)
+
+    def build(self, make_check_sheet=True):
+        if self.plan is None:
+            self.prepare()
+        out = free_name(self.out_path())
+        if out != self.out_path():
+            self.log(f"{os.path.basename(self.out_path())} is open in another program, "
+                     f"so this one is saved as {os.path.basename(out)}.")
+        b = Builder(self.plan, log=self.log, progress=self.progress)
+        info = b.run(out, self.contract)
+        self.progress("Checking the links and highlights", 0, 1)
+        res = check(out, info, log=self.log, progress=self.progress)
+        res["warnings"] = info["warnings"]
+        res["out_path"] = out
+        res["pages"] = len(info["PM"])
+        res["details"] = info["details"]
+        res["sheet_path"] = None
+        if make_check_sheet:
+            sheet = os.path.splitext(out)[0] + " - check sheet.pdf"
+            sheet = free_name(sheet)
+            header = [os.path.basename(out), ""]
+            header += self.result_lines(res)
+            header += ["", "After this summary come close-ups of every callout that was left out or not "
+                       "counted (outlined in red), then of every highlight, in page order. Yellow: called out "
+                       "on a structure sheet (or the detail it named); blue: called out by another standard plan.",
+                       "", "WHAT WAS INCLUDED AND WHY", ""] + self.review.split("\n")
+            extra = []
+            for it in self.plan.exceptions():
+                idx = info["PM"].get(f"{it['key'][0]}|{it['key'][1]}")
+                if idx is not None:
+                    extra.append(dict(it, page=idx))
+            check_sheet(out, info, sheet, header_lines=header, extra=extra, progress=self.progress)
+            res["sheet_path"] = sheet
+        self.result = res
+        return res
+
+    @staticmethod
+    def result_lines(res):
+        L = [f"{res['pages']} pages, {res['n_links']} links, {res['n_highlights']} highlights."]
+        if res["problems"]:
+            L.append("PROBLEMS FOUND BY THE CHECKS:")
+            L += ["  - " + p for p in res["problems"]]
+        else:
+            L.append("Checks passed: every link is a plain page link to the right page, every callout "
+                     "highlight sits on its plan number, nothing is left unflattened.")
+        if res["warnings"]:
+            L.append("Couldn't do / had to guess:")
+            L += ["  - " + w for w in res["warnings"]]
+        for n in res["notes"]:
+            L.append("Note: " + n)
+        return L

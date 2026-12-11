@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standard Plans Linker</title>
+<meta name="theme-color" content="#00573f">
+<meta name="apple-mobile-web-app-title" content="Plans Linker">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png" sizes="192x192">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap">
+<style>
+/* VOICE: a field tool for an inspector; plain words, exact numbers, calm.
+   IDEA: a California freeway guide sign over a plan sheet's title block.
+   PICTURE: the form itself: three file slots ruled like title-block cells, one yellow Build button.
+   COLOUR and TYPE: sign green and white, paper and ink; the PDF's own yellow and blue highlights as accents; Barlow.
+   LAYOUT: one calm column; the sign band on top, the form, then progress and results below it. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f6f3,#0e1512);--paper:light-dark(#ffffff,#16201c);--ink:light-dark(#15191c,#e9eeea);--soft:light-dark(#5b6560,#9fb0a8);
+--rule:light-dark(#c9d1cc,#2f3d37);--sign:light-dark(#00573f,#0b4a37);--yel:#ffe14d;--yel-ink:#1b1a10;--blue:light-dark(#2f7fe0,#6fb0ff);--red:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Barlow,system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Condensed",Barlow,system-ui,sans-serif;line-height:1.05;text-wrap:balance;margin:0}
+button{font:inherit}
+.wrap{max-width:760px;margin:0 auto;padding:0 max(4vw,16px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.sign{background:var(--sign);color:#fff;padding:clamp(18px,3vw,32px) 0}
+.sign .plate{border:3px solid #fff;border-radius:16px;padding:clamp(16px,3vw,26px) clamp(18px,3vw,30px);display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:center}
+.sign svg{width:clamp(54px,9vw,78px);height:auto}
+.sign h1{font-size:clamp(32px,5.4vw,48px);font-weight:700;letter-spacing:.01em}
+.sign p{margin:6px 0 0;font-size:16px;opacity:.92}
+</style>
+<header class="sign">
+  <div class="wrap">
+    <div class="plate">
+      <svg viewBox="0 0 80 80" aria-hidden="true">
+        <path d="M14 66V14h38l14 14v38z" fill="#fff"/>
+        <path d="M52 14v14h14" fill="none" stroke="#00573f" stroke-width="3"/>
+        <rect x="22" y="30" width="28" height="7" rx="1.5" fill="#ffe14d"/>
+        <rect x="22" y="44" width="36" height="7" rx="1.5" fill="#6fb0ff"/>
+        <path d="M22 58h22" stroke="#00573f" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>Standard Plans Linker</h1>
+        <p>Pick the three PDFs and get one linked PDF for Acrobat. It runs right here in the browser: your files aren't uploaded anywhere.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<style>
+.form{padding:clamp(20px,3vw,34px) 0 8px}
+.sheet{background:var(--paper);border:1.5px solid var(--ink);border-radius:4px}
+.slot{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 14px;min-height:72px;border-top:1px solid var(--rule);cursor:pointer;position:relative}
+.slot:first-child{border-top:0}
+.slot:focus-within{outline:3px solid var(--blue);outline-offset:-3px}
+.slot input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:16px}
+.num{width:36px;height:36px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center;font-weight:700}
+.slot.ok .num{background:var(--sign);border-color:var(--sign);color:#fff}
+.slot.missing .num{border-color:var(--red);color:var(--red)}
+.what{font-weight:600;font-size:18px}
+.name{display:block;color:var(--soft);font-size:15px;overflow-wrap:anywhere}
+.slot.ok .name{color:var(--ink)}
+.pick{font-weight:600;color:var(--blue);white-space:nowrap}
+.opts{margin-top:18px;display:grid;gap:14px}
+.seg{display:inline-grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;background:var(--paper)}
+.seg label{position:relative;padding:10px 18px;min-height:44px;display:grid;place-items:center;cursor:pointer;font-weight:600}
+.seg input{position:absolute;opacity:0}
+.seg label:has(input:checked){background:var(--ink);color:var(--paper)}
+.seg label:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:-3px}
+.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.lbl{font-weight:600}
+.range input{font:inherit;font-size:16px;width:7.5em;padding:9px 10px;min-height:44px;border:1.5px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink)}
+.range input:disabled{opacity:.45}
+.range small{color:var(--soft);font-size:15px}
+.check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;min-height:44px;padding-top:6px}
+.check input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--sign);flex:none}
+.go{background:var(--yel);color:var(--yel-ink);border:1.5px solid var(--yel-ink);border-radius:6px;font-weight:700;font-size:19px;padding:12px 24px;min-height:52px;cursor:pointer;box-shadow:0 3px 0 var(--yel-ink)}
+.go:active{transform:translateY(2px);box-shadow:0 1px 0 var(--yel-ink)}
+.go:disabled{opacity:.5;cursor:default;transform:none}
+.plain{background:transparent;color:var(--ink);border:1.5px solid var(--rule);border-radius:6px;font-weight:600;padding:10px 18px;min-height:46px;cursor:pointer}
+.buildrow{margin-top:22px}
+.engine{color:var(--soft);font-size:15px;margin:10px 0 0}
+.installrow{margin-top:10px}
+.msg{color:var(--red);font-weight:600;margin:10px 0 0}
+</style>
+<main class="wrap">
+<section class="form" aria-label="Files and options">
+  <div class="sheet" id="slots">
+    <label class="slot" data-k="plans"><span class="num">1</span>
+      <span><span class="what">Contract plans</span><span class="name">No file chosen</span></span>
+      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Contract plans PDF"></label>
+    <label class="slot" data-k="sp"><span class="num">2</span>
+      <span><span class="what">Special provisions</span><span class="name">No file chosen</span></span>
+      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special provisions PDF"></label>
+    <label class="slot" data-k="book"><span class="num">3</span>
+      <span><span class="what">Standard Plans book</span><span class="name">No file chosen</span></span>
+      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Standard Plans book PDF"></label>
+  </div>
+
+  <div class="opts">
+    <div class="row"><span class="lbl">Include</span>
+      <span class="seg" role="radiogroup" aria-label="Include">
+        <label><input type="radio" name="scope" value="structure" checked>Structure plans</label>
+        <label><input type="radio" name="scope" value="all">Entire plan set</label>
+      </span>
+    </div>
+    <div class="row range"><label class="lbl" for="range">Structure sheets</label>
+      <input id="range" inputmode="text" autocomplete="off" placeholder="131-168">
+      <small>Leave blank to read them from the Index of Plans.</small></div>
+    <label class="check"><input type="checkbox" id="reviewopt" checked>
+      <span>Show me what will be included before building</span></label>
+    <label class="check"><input type="checkbox" id="sheetopt" checked>
+      <span>Also make a check sheet (a close-up of every highlight, to spot-check)</span></label>
+  </div>
+
+  <div class="row buildrow"><button class="go" id="build">Build the linked PDF</button></div>
+  <p class="msg" id="formmsg" hidden></p>
+  <p class="engine" id="engine">Getting the PDF engine ready…</p>
+  <p class="engine" id="installtip" hidden></p>
+  <div class="row installrow" id="installrow" hidden><button class="plain" id="installbtn">Install as an app</button></div>
+</section>
+
+<style>
+.run{background:var(--paper);border:1.5px solid var(--ink);border-radius:4px;padding:clamp(16px,3vw,26px);margin:18px 0 28px}
+.run h2{font-size:clamp(26px,3.6vw,32px);font-weight:700}
+.meta{color:var(--soft);font-size:15px;margin:6px 0 12px}
+.bar{height:12px;border-radius:6px;background:light-dark(#e3e8e5,#24312b);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--blue);border-radius:6px;transition:width .3s}
+.hint{font-size:15px;color:var(--soft);margin:12px 0 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
+.review pre{max-height:min(55vh,520px);overflow:auto;background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:12px}
+.lines{margin:0;padding-left:1.2em}
+.lines li{margin:4px 0}
+.lines li.bad{color:var(--red);font-weight:600}
+.outs{display:grid;gap:12px;margin:4px 0 0}
+.out{display:grid;gap:10px;padding:12px 14px;border:1px solid var(--rule);border-radius:4px;background:var(--bg)}
+.fname{display:block;font-weight:600;overflow-wrap:anywhere}
+.fsize{color:var(--soft);font-size:15px}
+.note{font-size:15px;color:var(--soft);margin:6px 0 0}
+.note:empty{display:none}
+.err{color:var(--red)}
+details{margin-top:18px;border-top:1px solid var(--rule);padding-top:10px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+details pre{max-height:320px;overflow:auto;margin-top:8px}
+.stack{display:grid;gap:12px}
+</style>
+<section class="run" id="run" hidden aria-live="polite">
+  <div id="working">
+    <h2 id="stage">Starting…</h2>
+    <p class="meta" id="elapsed">0:00</p>
+    <div class="bar" aria-hidden="true"><i id="bar"></i></div>
+    <p class="hint">Keep this page open and the screen on until it's done. Big plan sets take a few minutes.</p>
+    <div class="row" style="margin-top:14px"><button class="plain" id="stop">Stop</button></div>
+  </div>
+  <div class="review stack" id="review" hidden>
+    <h2>What will go in the PDF</h2>
+    <p class="meta">Look it over, then build it.</p>
+    <pre id="reviewText"></pre>
+    <div class="row"><button class="go" id="ok">Build it</button><button class="plain" id="cancel">Cancel</button></div>
+  </div>
+  <div id="result" class="stack" hidden>
+    <h2 id="resultTitle">Done</h2>
+    <ul class="lines" id="resultLines"></ul>
+    <div class="outs">
+      <div class="out" id="outPdf"><div><b class="fname"></b><span class="fsize"></span></div>
+        <div class="row"><button class="go share">Open in…</button><button class="plain save">Save to Files</button></div></div>
+      <div class="out" id="outSheet" hidden><div><b class="fname"></b><span class="fsize"></span></div>
+        <div class="row"><button class="plain share">Open in…</button><button class="plain save">Save to Files</button></div></div>
+    </div>
+    <p class="note" id="saveNote"></p>
+    <div class="row" style="margin-top:10px"><button class="plain" id="again">Start over</button></div>
+  </div>
+  <div id="failed" hidden>
+    <h2 class="err">Stopped</h2>
+    <p id="failText"></p>
+    <div class="row"><button class="plain" id="back">Back to the form</button></div>
+  </div>
+  <details id="details"><summary>Details</summary><pre id="log"></pre></details>
+</section>
+</main>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("spl." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("spl." + k, JSON.stringify(v)); } catch (e) { /* no storage here */ } },
+};
+const files = { plans: null, sp: null, book: null };
+const out = { pdf: null, sheet: null };
+let worker = null, ready = false, busy = false, pending = null, t0 = 0, timer = 0, lock = null, loadText = "";
+
+const mb = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const scope = () => document.querySelector("input[name=scope]:checked").value;
+
+// "Open in…" hands the PDF to the share sheet (Acrobat, Files, Mail…) where the browser can share files
+const canShareFiles = (() => {
+  try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["x"], "x.pdf", { type: "application/pdf" })] })); }
+  catch (e) { return false; }
+})();
+const ios = "standalone" in navigator && navigator.maxTouchPoints > 1;     // iPad or iPhone (Safari)
+const android = /Android/i.test(navigator.userAgent);
+const samsungBrowser = /SamsungBrowser/i.test(navigator.userAgent);
+// the save button: the Files app on the iPad, the Downloads folder elsewhere
+const saveLabel = !canShareFiles ? "Download" : ios ? "Save to Files" : "Save to Downloads";
+
+// ---- form
+for (const slot of document.querySelectorAll(".slot")) {
+  const input = slot.querySelector("input");
+  input.addEventListener("change", () => {
+    const f = input.files && input.files[0];
+    files[slot.dataset.k] = f || null;
+    slot.classList.toggle("ok", !!f);
+    slot.classList.remove("missing");
+    slot.querySelector(".name").textContent = f ? `${f.name} · ${mb(f.size)}` : "No file chosen";
+    slot.querySelector(".pick").textContent = f ? "Change" : "Choose PDF";
+    $("formmsg").hidden = true;
+  });
+}
+const setScope = () => { $("range").disabled = scope() !== "structure"; store.set("scope", scope()); };
+document.querySelectorAll("input[name=scope]").forEach((r) => { r.checked = r.value === store.get("scope", "structure"); r.addEventListener("change", setScope); });
+setScope();
+$("reviewopt").checked = store.get("review", true);
+$("sheetopt").checked = store.get("sheet", true);
+$("reviewopt").addEventListener("change", () => store.set("review", $("reviewopt").checked));
+$("sheetopt").addEventListener("change", () => store.set("sheet", $("sheetopt").checked));
+
+// ---- the worker
+function startWorker() {
+  ready = false;
+  worker = new Worker("worker.js");
+  worker.onmessage = (ev) => onMessage(ev.data);
+  worker.onerror = (ev) => {
+    ev.preventDefault();
+    showEngine("The PDF engine didn't start. Reload the page to try again.", true);
+    if (busy) fail("The PDF engine didn't start" + (ev.message ? ": " + ev.message : "") + ". Reload the page to try again.");
+  };
+}
+function showEngine(text, bad) { $("engine").textContent = text; $("engine").style.color = bad ? "var(--red)" : ""; }
+
+function onMessage(m) {
+  switch (m.kind) {
+    case "loading":
+      loadText = `Getting the PDF engine ready: ${mb(m.loaded)} of about ${mb(m.total)}`;
+      showEngine(loadText + " (the first time only takes longer).");
+      if (pending) { $("stage").textContent = "Getting the PDF engine ready"; $("bar").style.width = Math.min(99, 100 * m.loaded / m.total) + "%"; }
+      break;
+    case "ready":
+      ready = true;
+      showEngine("PDF engine ready." +
+        (m.offline ? " It's saved on this device, so the page also works without internet." : "") +
+        (m.idb ? "" : " (This browser won't keep what it reads between visits, so each build reads everything again.)"));
+      if (pending) { const p = pending; pending = null; worker.postMessage(p); }
+      break;
+    case "bootfailed": {
+      const why = m.offline
+        ? "There's no internet connection. The first time, the page needs the internet to get the PDF engine (about 39 MB); after that it works offline. Connect, then reload the page."
+        : "The PDF engine didn't load: " + m.error + ". Reload the page to try again.";
+      showEngine(why, true);
+      if (busy) fail(why);
+      break;
+    }
+    case "progress":
+      $("stage").textContent = m.stage;
+      $("bar").style.width = (m.n ? Math.min(100, 100 * (m.k + 1) / m.n) : 0) + "%";
+      break;
+    case "log":
+      log(m.text);
+      break;
+    case "review":
+      if ($("reviewopt").checked) {
+        $("working").hidden = true; $("review").hidden = false;
+        $("reviewText").textContent = m.text;
+        keepAwake(false);
+        $("ok").focus();
+      } else {
+        log("", m.text, "");
+        build();
+      }
+      break;
+    case "done":
+      finish(m);
+      break;
+    case "failed":
+      if (m.trace && !m.expected) log("", m.trace);
+      fail(m.expected ? m.error : "Something went wrong: " + m.error + ". The details are below.");
+      recycle();
+      break;
+  }
+}
+
+function log(...lines) {
+  const pre = $("log");
+  pre.textContent += lines.join("\n") + "\n";
+  pre.scrollTop = pre.scrollHeight;
+}
+
+// ---- a run
+function start() {
+  const missing = Object.keys(files).filter((k) => !files[k]);
+  document.querySelectorAll(".slot").forEach((s) => s.classList.toggle("missing", missing.includes(s.dataset.k)));
+  if (missing.length) {
+    $("formmsg").textContent = "Choose all three PDFs first.";
+    $("formmsg").hidden = false;
+    return;
+  }
+  busy = true;
+  out.pdf = out.sheet = null;
+  $("build").disabled = true;
+  $("run").hidden = false; $("working").hidden = false;
+  $("review").hidden = $("result").hidden = $("failed").hidden = true;
+  $("log").textContent = "";
+  $("stage").textContent = ready ? "Starting" : "Getting the PDF engine ready";
+  $("bar").style.width = "0%";
+  t0 = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => { $("elapsed").textContent = clock((Date.now() - t0) / 1000) + " so far"; }, 1000);
+  keepAwake(true);
+  const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book: files.book, scope: scope(), range: $("range").value.trim() };
+  if (ready) worker.postMessage(msg); else pending = msg;
+  $("run").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function build() {
+  $("review").hidden = true; $("working").hidden = false;
+  $("stage").textContent = "Building"; $("bar").style.width = "0%";
+  keepAwake(true);
+  worker.postMessage({ cmd: "build", checkSheet: $("sheetopt").checked });
+}
+
+function finish(m) {
+  busy = false;
+  clearInterval(timer);
+  keepAwake(false);
+  const s = m.summary;
+  out.pdf = { name: m.pdf.name, blob: new Blob([m.pdf.data], { type: "application/pdf" }) };
+  out.sheet = m.sheet ? { name: m.sheet.name, blob: new Blob([m.sheet.data], { type: "application/pdf" }) } : null;
+  $("working").hidden = true; $("result").hidden = false;
+  $("resultTitle").textContent = s.problems ? "Done, but the checks found problems" : "Done";
+  $("resultLines").innerHTML = "";
+  for (const line of s.lines) {
+    const li = document.createElement("li");
+    li.textContent = line;
+    if (/^PROBLEMS|^  - /.test(line) && s.problems) li.className = "bad";
+    $("resultLines").appendChild(li);
+  }
+  const took = document.createElement("li");
+  took.textContent = `Took ${clock((Date.now() - t0) / 1000)}.`;
+  $("resultLines").appendChild(took);
+  for (const [id, f] of [["outPdf", out.pdf], ["outSheet", out.sheet]]) {
+    const box = $(id);
+    box.hidden = !f;
+    if (!f) continue;
+    box.querySelector(".fname").textContent = f.name;
+    box.querySelector(".fsize").textContent = mb(f.blob.size);
+    box.querySelector(".share").hidden = !canShareFiles;
+    box.querySelector(".save").textContent = saveLabel;
+  }
+  $("saveNote").textContent = !canShareFiles ? "" : ios ? "Open in… lets you pick Acrobat. Save to Files puts it in Downloads."
+    : "Open in… lets you pick Acrobat or another app. Save to Downloads keeps a copy in your Downloads folder.";
+  $("build").disabled = false;
+  if (m.heapMB > 600) recycle();       // start the next build with a fresh engine
+}
+
+function fail(text) {
+  busy = false; pending = null;
+  clearInterval(timer);
+  keepAwake(false);
+  $("run").hidden = false;
+  $("working").hidden = $("review").hidden = $("result").hidden = true;
+  $("failed").hidden = false;
+  $("failText").textContent = text;
+  $("build").disabled = false;
+}
+
+function recycle() {
+  try { worker.terminate(); } catch (e) { /* gone */ }
+  startWorker();
+}
+
+function save(which) {
+  const f = out[which];
+  if (!f) return;
+  const url = URL.createObjectURL(f.blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = f.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  $("saveNote").textContent = !canShareFiles ? `${f.name} is downloading.`
+    : ios ? `${f.name} goes to Downloads in the Files app.` : `${f.name} goes to your Downloads folder${samsungBrowser || android ? " (on a Samsung: My Files › Downloads)" : ""}.`;
+}
+
+async function share(which) {
+  const f = out[which];
+  if (!f) return;
+  try {
+    await navigator.share({ files: [new File([f.blob], f.name, { type: "application/pdf" })] });
+    $("saveNote").textContent = "";
+  } catch (e) {
+    if (e && e.name === "AbortError") return;           // closed the share sheet
+    $("saveNote").textContent = `Couldn't open the share sheet. Use ${saveLabel} instead.`;
+  }
+}
+
+async function keepAwake(on) {
+  try {
+    if (on && !lock && "wakeLock" in navigator) {
+      lock = await navigator.wakeLock.request("screen");
+      lock.addEventListener("release", () => { lock = null; });
+    } else if (!on && lock) { await lock.release(); lock = null; }
+  } catch (e) { lock = null; }
+}
+document.addEventListener("visibilitychange", () => { if (busy && document.visibilityState === "visible") keepAwake(true); });
+
+$("build").addEventListener("click", start);
+$("ok").addEventListener("click", build);
+$("cancel").addEventListener("click", () => { busy = false; clearInterval(timer); $("run").hidden = true; $("build").disabled = false; recycle(); });
+$("stop").addEventListener("click", () => { recycle(); fail("Stopped. Nothing was saved."); });
+$("again").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
+$("back").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
+$("outPdf").querySelector(".save").addEventListener("click", () => save("pdf"));
+$("outPdf").querySelector(".share").addEventListener("click", () => share("pdf"));
+$("outSheet").querySelector(".save").addEventListener("click", () => save("sheet"));
+$("outSheet").querySelector(".share").addEventListener("click", () => share("sheet"));
+
+// ---- keep working without internet: sw.js saves the page's files, worker.js the engine
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { /* not over plain http */ });
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* fine */ }
+// ---- keep it as an app: Share › Add to Home Screen on the iPad; Chrome's own install on Android (and on computers)
+const standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+let installEvent = null;
+function showInstall() {
+  const tip = $("installtip");
+  $("installrow").hidden = !installEvent || standalone;
+  if (standalone) { tip.hidden = true; return; }
+  if (installEvent) tip.textContent = "Install it to keep it as an app on this device. It also works without internet.";
+  else if (ios) tip.textContent = "Tap Share, then Add to Home Screen, to keep this as an app that also works without internet.";
+  else if (samsungBrowser) tip.textContent = "To keep this as an app that also works without internet, open this page in Chrome, then tap ⋮ › Add to home screen › Install. Installing from Chrome works best.";
+  else if (android) tip.textContent = "To keep this as an app that also works without internet: tap ⋮ › Add to home screen › Install.";
+  else { tip.hidden = true; return; }
+  tip.hidden = false;
+}
+window.addEventListener("beforeinstallprompt", (e) => {
+  if (samsungBrowser) return;            // let Samsung Internet show its own install icon; the tip suggests Chrome
+  e.preventDefault();
+  installEvent = e;
+  showInstall();
+});
+window.addEventListener("appinstalled", () => {
+  installEvent = null;
+  showInstall();
+  $("installtip").textContent = "Installed. Open it from its icon on your home screen or in your apps.";
+  $("installtip").hidden = false;
+});
+$("installbtn").addEventListener("click", async () => {
+  const e = installEvent;
+  if (!e) return;
+  installEvent = null;                   // Chrome lets the page ask only once per visit
+  try { await e.prompt(); await e.userChoice; } catch (err) { /* closed */ }
+  showInstall();
+});
+showInstall();
+
+startWorker();
+}
+</script>
+</body>
+</html>
